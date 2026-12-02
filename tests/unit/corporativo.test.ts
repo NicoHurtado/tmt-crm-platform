@@ -6,6 +6,7 @@ import {
     validarCodigoLink,
     parseCupo,
     parseHorarios,
+    parseModo,
     parseDisponibilidad,
     parseAeropuerto,
     parseSentido,
@@ -21,6 +22,11 @@ import {
     rutaPorDefecto,
     sufijoLink,
     ladoCiudad,
+    generarPuntos,
+    etiquetaRuta,
+    rutaEventoPorDefecto,
+    rutaDeSalida,
+    lugarEvento,
 } from '@/lib/corporativo-horarios';
 
 describe('corporativo — horas Colombia', () => {
@@ -121,5 +127,56 @@ describe('corporativo — datos del funcionario', () => {
         expect(parseCupo({ nombre: 'Ana', email: 'a@b.co', telefono: '+57 300 123 4567' }).numeroVuelo).toBeNull();
         expect(() => parseCupo({ nombre: 'Ana', email: 'no-es-email', telefono: '3001234567' })).toThrow(CupoError);
         expect(() => parseCupo({ nombre: '', email: 'a@b.co', telefono: '3001234567' })).toThrow(CupoError);
+    });
+});
+
+describe('corporativo — links por puntos de recogida', () => {
+    it('genera un carro por punto a la misma hora, sin repetir ni vacíos', () => {
+        const puntos = generarPuntos(['Estación Sabaneta', ' Bello ', '', 'estación sabaneta', 'Itagüí'], '18:00', 15);
+        expect(puntos.map((p) => p.lugar)).toEqual(['Estación Sabaneta', 'Bello', 'Itagüí']);
+        expect(puntos.every((p) => p.hora === '18:00' && p.capacidad === 15)).toBe(true);
+    });
+
+    it('en modo PUNTOS exige el lugar y permite varios puntos a la misma hora', () => {
+        const hs = parseHorarios(
+            [
+                { hora: '18:00', lugar: 'Estación Sabaneta' },
+                { hora: '18:00', lugar: 'Estación Niquía (Bello)' },
+                { hora: '19:00', lugar: 'Estación Sabaneta' },
+            ],
+            'PUNTOS'
+        );
+        expect(hs.map((h) => h.lugar)).toEqual(['Estación Sabaneta', 'Estación Niquía (Bello)', 'Estación Sabaneta']);
+        expect(() => parseHorarios([{ hora: '18:00', lugar: '  ' }], 'PUNTOS')).toThrow('punto de recogida');
+        expect(() =>
+            parseHorarios([{ hora: '18:00', lugar: 'Bello' }, { hora: '18:00', lugar: 'bello' }], 'PUNTOS')
+        ).toThrow('repetido');
+    });
+
+    it('en modo AEROPUERTO ignora el lugar (sigue siendo por hora)', () => {
+        const [h] = parseHorarios([{ hora: '14:00', lugar: 'Algo' }]);
+        expect(h.lugar).toBe('');
+        expect(() => parseHorarios([{ hora: '14:00' }, { hora: '14:00', lugar: 'x' }])).toThrow('repetida');
+    });
+
+    it('valida el modo', () => {
+        expect(parseModo('PUNTOS')).toBe('PUNTOS');
+        expect(() => parseModo('OTRO')).toThrow(CupoError);
+    });
+
+    it('arma etiqueta, link y ruta de ida y regreso', () => {
+        expect(etiquetaRuta('JOSE_MARIA_CORDOVA', 'HACIA', 'PUNTOS')).toBe('Puntos · Ida');
+        expect(etiquetaRuta('JOSE_MARIA_CORDOVA', 'DESDE')).toBe('JMC (Rionegro) · Bajada');
+        expect(sufijoLink('JOSE_MARIA_CORDOVA', 'DESDE', 'PUNTOS')).toBe('regreso');
+
+        const ida = { modo: 'PUNTOS' as const, aeropuertoTipo: 'HACIA' as const, ...rutaEventoPorDefecto('HACIA', 'Salón Gala') };
+        expect(lugarEvento('HACIA', ida.origen, ida.destino)).toBe('Salón Gala');
+        expect(rutaDeSalida(ida, 'Estación Itagüí')).toEqual({ origen: 'Estación Itagüí', destino: 'Salón Gala' });
+
+        const regreso = { modo: 'PUNTOS' as const, aeropuertoTipo: 'DESDE' as const, ...rutaEventoPorDefecto('DESDE', 'Salón Gala') };
+        expect(rutaDeSalida(regreso, 'Estación Itagüí')).toEqual({ origen: 'Salón Gala', destino: 'Estación Itagüí' });
+
+        const aero = { modo: 'AEROPUERTO' as const, aeropuertoTipo: 'DESDE' as const, origen: 'JMC', destino: 'Medellín' };
+        expect(rutaDeSalida(aero, '')).toEqual({ origen: 'JMC', destino: 'Medellín' });
     });
 });

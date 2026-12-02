@@ -21,6 +21,7 @@ import {
   hoyColombia,
   partesColombia,
   type AeropuertoCorp,
+  type ModoCorp,
   type SentidoCorp,
 } from '@/lib/corporativo-horarios'
 import { cop } from '@/components/admin/corporativo/link'
@@ -38,6 +39,7 @@ interface Cupo {
 interface Horario {
   id: string
   hora: string
+  lugar: string
   capacidad: number
   precioPorPersona: number | null
   vehiculo: string | null
@@ -47,6 +49,7 @@ interface Turno {
   id: string
   horarioId: string | null
   fechaHora: string
+  lugar: string
   capacidad: number
   vehiculo: string | null
   precioPorPersona: number | null
@@ -59,6 +62,7 @@ interface Evento {
   aliadoId: string | null
   aliado: { id: string; nombre: string; codigo: string; corporativoActivo: boolean } | null
   servicioId: string | null
+  modo: ModoCorp
   aeropuertoNombre: AeropuertoCorp
   aeropuertoTipo: SentidoCorp
   empresa: string
@@ -80,6 +84,7 @@ interface Evento {
 /** Una celda del día: una hora del horario (o una salida suelta) con sus cupos ese día. */
 interface CeldaHora {
   hora: string
+  lugar: string
   horarioId: string | null
   capacidad: number
   precio: number
@@ -94,8 +99,13 @@ const horaBonita = (h: string) => {
   return new Date(Date.UTC(2000, 0, 1, hh, mm)).toLocaleTimeString('es-CO', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: true })
 }
 
+/** "Estación Sabaneta · 06:00 p. m." o solo la hora en links de aeropuerto. */
+const nombreSalida = (c: { lugar: string; hora: string }) => (c.lugar ? `${c.lugar} · ${horaBonita(c.hora)}` : horaBonita(c.hora))
+const claveCelda = (c: { lugar: string; hora: string }) => `${c.lugar}|${c.hora}`
+
 const aForm = (e: Evento): EventoFormData => ({
   aliadoId: e.aliadoId ?? '',
+  modo: e.modo,
   aeropuertoNombre: e.aeropuertoNombre,
   aeropuertoTipo: e.aeropuertoTipo,
   codigo: e.codigo,
@@ -115,6 +125,7 @@ const aForm = (e: Evento): EventoFormData => ({
   horarios: e.horarios.map((h) => ({
     id: h.id,
     hora: h.hora,
+    lugar: h.lugar,
     capacidad: h.capacidad,
     vehiculo: h.vehiculo ?? '',
     activo: h.activo,
@@ -174,23 +185,24 @@ export default function EventoCorporativoDetalle() {
         const celdas: CeldaHora[] = evento.horarios
           .filter((h) => h.activo || turnos.some((t) => t.horarioId === h.id))
           .map((h) => {
-            const turno = turnos.find((t) => partesColombia(t.fechaHora).hora === h.hora) ?? null
+            const turno = turnos.find((t) => t.lugar === h.lugar && partesColombia(t.fechaHora).hora === h.hora) ?? null
             return {
               hora: h.hora,
+              lugar: h.lugar,
               horarioId: h.id,
               capacidad: turno?.capacidad ?? h.capacidad,
               precio: turno ? precioDe(turno) : h.precioPorPersona ?? evento.precioPorPersona,
               turno,
             }
           })
-        // Salidas cuya hora ya no está en el horario (se cambió o quitó después de reservar).
+        // Salidas cuya hora/punto ya no está en el horario (se cambió o quitó después de reservar).
         for (const t of turnos) {
-          const hora = partesColombia(t.fechaHora).hora
-          if (!celdas.some((c) => c.hora === hora)) {
-            celdas.push({ hora, horarioId: t.horarioId, capacidad: t.capacidad, precio: precioDe(t), turno: t })
+          if (!celdas.some((c) => c.turno?.id === t.id)) {
+            const hora = partesColombia(t.fechaHora).hora
+            celdas.push({ hora, lugar: t.lugar, horarioId: t.horarioId, capacidad: t.capacidad, precio: precioDe(t), turno: t })
           }
         }
-        celdas.sort((a, b) => a.hora.localeCompare(b.hora))
+        celdas.sort((a, b) => a.hora.localeCompare(b.hora) || a.lugar.localeCompare(b.lugar))
         const cupos = celdas.reduce((s, c) => s + (c.turno?.cupos.length ?? 0), 0)
         const total = celdas.reduce((s, c) => s + (c.turno ? c.turno.cupos.length * c.precio : 0), 0)
         return { fecha, celdas, cupos, total }
@@ -273,10 +285,10 @@ export default function EventoCorporativoDetalle() {
     if (!evento) return
     const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
     const filas = [
-      ['Fecha', 'Hora', 'Nombre', 'Vuelo', 'WhatsApp', 'Correo', 'Notas', 'Reserva', 'Valor'],
+      ['Fecha', 'Hora', 'Punto de recogida', 'Nombre', 'Vuelo', 'WhatsApp', 'Correo', 'Notas', 'Reserva', 'Valor'],
       ...evento.turnos.flatMap((t) => {
         const { fecha, hora } = partesColombia(t.fechaHora)
-        return t.cupos.map((c) => [fecha, hora, c.nombre, c.numeroVuelo, c.telefono, c.email, c.notas, t.reserva?.codigo, precioDe(t)])
+        return t.cupos.map((c) => [fecha, hora, t.lugar, c.nombre, c.numeroVuelo, c.telefono, c.email, c.notas, t.reserva?.codigo, precioDe(t)])
       }),
     ]
     const csv = '﻿' + filas.map((f) => f.map(q).join(',')).join('\n')
@@ -318,15 +330,16 @@ export default function EventoCorporativoDetalle() {
           <h1 className="text-lg sm:text-xl font-semibold text-neutral-900 flex flex-wrap items-center gap-2">
             {evento.empresa}
             <span className="text-[11px] font-medium px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-              {etiquetaRuta(evento.aeropuertoNombre, evento.aeropuertoTipo)}
+              {etiquetaRuta(evento.aeropuertoNombre, evento.aeropuertoTipo, evento.modo)}
             </span>
             <Badge variant="outline" className={`text-[10px] ${evento.activo ? 'bg-green-50 text-green-700 border-green-200' : 'bg-neutral-100 text-neutral-500'}`}>
               {evento.activo ? 'Link abierto' : 'Link cerrado'}
             </Badge>
           </h1>
           <p className="text-sm text-neutral-500">
-            {evento.origen} → {evento.destino} · {horasActivas.length} horas diarias:{' '}
-            {horasActivas.map((h) => horaBonita(h.hora)).join(', ') || '—'}
+            {evento.origen} → {evento.destino} · {horasActivas.length}{' '}
+            {evento.modo === 'PUNTOS' ? 'puntos de recogida' : 'horas diarias'}:{' '}
+            {horasActivas.map((h) => nombreSalida(h)).join(', ') || '—'}
           </p>
           {evento.aliado && (
             <Link href="/admin/dashboard/aliados" className="text-xs text-amber-700 hover:underline">
@@ -356,14 +369,14 @@ export default function EventoCorporativoDetalle() {
         <Resumen
           icon={<Clock size={14} />}
           label="Próxima salida"
-          valor={proxima ? horaBonita(proxima.hora) : '—'}
+          valor={proxima ? nombreSalida(proxima) : '—'}
           detalle={proxima ? `${fechaLarga(proxima.fecha)} · ${proxima.turno!.cupos.length}/${proxima.capacidad}` : 'Sin reservas próximas'}
         />
       </div>
 
       {/* Pestañas */}
       <div className="flex gap-1 border-b border-neutral-200">
-        {([['reservas', 'Reservas por día'], ['config', 'Horario, precios y link']] as const).map(([k, l]) => (
+        {([['reservas', 'Reservas por día'], ['config', evento.modo === 'PUNTOS' ? 'Puntos, precios y link' : 'Horario, precios y link']] as const).map(([k, l]) => (
           <button
             key={k}
             onClick={() => setTab(k)}
@@ -447,10 +460,11 @@ export default function EventoCorporativoDetalle() {
                     const lleno = ocupados >= c.capacidad
                     return (
                       <div
-                        key={c.hora}
+                        key={claveCelda(c)}
                         className={`rounded-md border p-2.5 ${ocupados > 0 ? 'border-amber-300 bg-amber-50/50' : 'border-neutral-200'}`}
                       >
-                        <p className="text-sm font-semibold text-neutral-900">{horaBonita(c.hora)}</p>
+                        {c.lugar && <p className="text-xs font-semibold text-neutral-900 leading-tight">{c.lugar}</p>}
+                        <p className={c.lugar ? 'text-xs text-neutral-500' : 'text-sm font-semibold text-neutral-900'}>{horaBonita(c.hora)}</p>
                         <p className={`text-xs ${lleno ? 'text-red-600 font-medium' : 'text-neutral-600'}`}>
                           {ocupados}/{c.capacidad} cupos
                         </p>
@@ -475,9 +489,9 @@ export default function EventoCorporativoDetalle() {
                 {d.celdas
                   .filter((c) => c.turno && c.turno.cupos.length > 0)
                   .map((c) => (
-                    <div key={c.hora} className="border-t border-neutral-100">
+                    <div key={claveCelda(c)} className="border-t border-neutral-100">
                       <p className="px-4 pt-3 text-xs font-semibold text-neutral-700">
-                        {horaBonita(c.hora)} · {c.turno!.cupos.length}/{c.capacidad} · {cop(c.precio)} c/u ·{' '}
+                        {nombreSalida(c)} · {c.turno!.cupos.length}/{c.capacidad} · {cop(c.precio)} c/u ·{' '}
                         {cop(c.turno!.cupos.length * c.precio)}
                       </p>
                       <div className="overflow-x-auto">
@@ -635,7 +649,7 @@ function FechaHora({
         <Input type="date" value={fecha} onChange={(e) => onChange(e.target.value, horarioId)} />
       </div>
       <div className="space-y-1">
-        <Label className="text-xs">Hora</Label>
+        <Label className="text-xs">{horarios.some((h) => h.lugar) ? 'Punto y hora' : 'Hora'}</Label>
         <select
           value={horarioId}
           onChange={(e) => onChange(fecha, e.target.value)}
@@ -643,7 +657,7 @@ function FechaHora({
         >
           {horarios.map((h) => (
             <option key={h.id} value={h.id}>
-              {horaBonita(h.hora)}{!h.activo ? ' (oculta)' : ''}
+              {nombreSalida(h)}{!h.activo ? ' (oculta)' : ''}
             </option>
           ))}
         </select>

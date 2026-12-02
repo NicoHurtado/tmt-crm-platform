@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { CupoError, fechaHoraColombia, formatHoraColombia, parseCupo, reservarCupoPublico } from '@/lib/corporativo';
-import { fechaReservable } from '@/lib/corporativo-horarios';
+import { fechaReservable, rutaDeSalida } from '@/lib/corporativo-horarios';
 import { sendCupoCorporativoEmail } from '@/lib/email-service';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * GET /api/public/corporativo/[codigo]?fecha=YYYY-MM-DD — puestos libres de cada hora ese día.
+ * GET /api/public/corporativo/[codigo]?fecha=YYYY-MM-DD — puestos libres de cada salida (hora o
+ * punto de recogida + hora) ese día.
  * Público: solo devuelve conteos, nunca datos de los pasajeros.
  */
 export async function GET(req: NextRequest, { params }: { params: { codigo: string } }) {
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: { codigo: stri
         where: { codigo: params.codigo },
         include: {
             aliado: { select: { corporativoActivo: true } },
-            horarios: { where: { activo: true }, orderBy: { hora: 'asc' } },
+            horarios: { where: { activo: true }, orderBy: [{ hora: 'asc' }, { lugar: 'asc' }] },
         },
     });
     if (!evento || !evento.activo || (evento.aliado && !evento.aliado.corporativoActivo)) {
@@ -33,11 +34,12 @@ export async function GET(req: NextRequest, { params }: { params: { codigo: stri
     const ahora = Date.now();
     const horas = evento.horarios.map((h) => {
         const fechaHora = fechaHoraColombia(fecha, h.hora);
-        const salida = salidas.find((s) => s.fechaHora.getTime() === fechaHora.getTime());
+        const salida = salidas.find((s) => s.lugar === h.lugar && s.fechaHora.getTime() === fechaHora.getTime());
         const capacidad = salida?.capacidad ?? h.capacidad;
         return {
             horarioId: h.id,
             hora: h.hora,
+            lugar: h.lugar,
             capacidad,
             disponibles: Math.max(0, capacidad - (salida?._count.cupos ?? 0)),
             yaPaso: fechaHora.getTime() <= ahora,
@@ -61,9 +63,11 @@ export async function POST(req: NextRequest, { params }: { params: { codigo: str
             fecha: String(body.fecha),
             datos,
         });
-        const textoSalida = formatHoraColombia(salida.fechaHora, {
-            weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: true,
-        });
+        const textoSalida =
+            formatHoraColombia(salida.fechaHora, {
+                weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: true,
+            }) + (salida.lugar ? ` · ${salida.lugar}` : '');
+        const ruta = rutaDeSalida(evento, salida.lugar);
 
         const base = process.env.NEXT_PUBLIC_APP_URL || req.nextUrl.origin;
         // Se espera el envío (en Vercel una promesa suelta se corta al responder),
@@ -73,10 +77,11 @@ export async function POST(req: NextRequest, { params }: { params: { codigo: str
             nombre: datos.nombre,
             empresa: evento.empresa,
             titulo: evento.titulo,
-            origen: evento.origen,
-            destino: evento.destino,
+            origen: ruta.origen,
+            destino: ruta.destino,
             salida: textoSalida,
             numeroVuelo: datos.numeroVuelo,
+            porPuntos: evento.modo === 'PUNTOS',
             linkEvento: `${base}/corporativo/${evento.codigo}`,
         }).catch((e) => console.error('Error enviando correo de cupo corporativo:', e));
 

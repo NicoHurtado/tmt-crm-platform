@@ -7,6 +7,8 @@ import {
     AEROPUERTOS,
     SENTIDOS,
     fechaReservable,
+    lugarEvento,
+    type ModoCorp,
     hoyColombia,
     proximasFechas,
     type AeropuertoCorp,
@@ -17,6 +19,8 @@ import {
 interface HoraDisponible {
     horarioId: string;
     hora: string;
+    /** Punto de recogida (links por puntos); '' en aeropuerto. */
+    lugar: string;
     capacidad: number;
     disponibles: number;
     yaPaso: boolean;
@@ -30,6 +34,7 @@ interface Props {
     descripcion: string | null;
     origen: string;
     destino: string;
+    modo: ModoCorp;
     aeropuertoNombre: AeropuertoCorp;
     aeropuertoTipo: SentidoCorp;
     reglas: ReglasDisponibilidad;
@@ -58,6 +63,10 @@ export default function ReservaCupoCorporativo(props: Props) {
 
     useEffect(() => setHoy(hoyColombia()), []);
     const fechas = useMemo(() => (hoy ? proximasFechas(props.reglas, 14, hoy) : []), [hoy, props.reglas]);
+    const porPuntos = props.modo === 'PUNTOS';
+    const ida = props.aeropuertoTipo === 'HACIA';
+    /** Evento de un solo día: no se pregunta la fecha. */
+    const unSoloDia = !!props.reglas.fechaDesde && props.reglas.fechaDesde === props.reglas.fechaHasta;
 
     const cargarHoras = useCallback(
         async (f: string) => {
@@ -88,7 +97,23 @@ export default function ReservaCupoCorporativo(props: Props) {
         cargarHoras(f);
     };
 
+    // Evento de un solo día: se abre directo en ese día.
+    useEffect(() => {
+        if (unSoloDia && fechas.length === 1 && !fecha && !confirmado) elegirFecha(fechas[0]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [unSoloDia, fechas, confirmado]);
+
     const horaSel = horas?.find((h) => h.horarioId === horarioId) ?? null;
+
+    /** Puntos agrupados: cada lugar con sus horas (en el orden en que llegan, por hora). */
+    const puntos = useMemo(() => {
+        if (!horas || !porPuntos) return [];
+        const m = new Map<string, HoraDisponible[]>();
+        for (const h of horas) m.set(h.lugar, [...(m.get(h.lugar) ?? []), h]);
+        return Array.from(m.entries())
+            .map(([lugar, salidas]) => ({ lugar, salidas }))
+            .sort((a, b) => a.lugar.localeCompare(b.lugar, 'es'));
+    }, [horas, porPuntos]);
 
     const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement>) =>
         setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -115,6 +140,7 @@ export default function ReservaCupoCorporativo(props: Props) {
             setHorarioId(null);
             setFecha(null);
             setHoras(null);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
         } catch {
             setError('Error de conexión, intenta de nuevo');
         } finally {
@@ -145,12 +171,14 @@ export default function ReservaCupoCorporativo(props: Props) {
                 </header>
 
                 <h1 className="text-3xl sm:text-4xl font-medium leading-tight">{props.titulo}</h1>
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-white/70">
-                    <FiMapPin className="text-[#D6A75D] shrink-0" />
-                    <span>{props.origen}</span>
-                    <FiArrowRight className="text-white/40" />
-                    <span>{props.destino}</span>
-                </div>
+                {!porPuntos && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-white/70">
+                        <FiMapPin className="text-[#D6A75D] shrink-0" />
+                        <span>{props.origen}</span>
+                        <FiArrowRight className="text-white/40" />
+                        <span>{props.destino}</span>
+                    </div>
+                )}
                 {props.descripcion && (
                     <p className="mt-4 text-[15px] text-white/70 whitespace-pre-line font-[family-name:var(--font-sans)]">
                         {props.descripcion}
@@ -158,7 +186,9 @@ export default function ReservaCupoCorporativo(props: Props) {
                 )}
                 <div className="mt-4 flex flex-wrap gap-2">
                     <p className="rounded-full border border-white/20 px-3 py-1 text-xs text-white/80">
-                        {props.aeropuertoTipo === 'DESDE' ? 'Llegas en vuelo a' : 'Tomas tu vuelo en'} {AEROPUERTOS[props.aeropuertoNombre].nombre}
+                        {porPuntos
+                            ? `${ida ? 'Te llevamos a' : 'Te traemos de'} ${lugarEvento(props.aeropuertoTipo, props.origen, props.destino)}`
+                            : `${props.aeropuertoTipo === 'DESDE' ? 'Llegas en vuelo a' : 'Tomas tu vuelo en'} ${AEROPUERTOS[props.aeropuertoNombre].nombre}`}
                     </p>
                     <p className="rounded-full border border-[#D6A75D]/40 bg-[#D6A75D]/10 px-3 py-1 text-xs text-[#F2C94C]">
                         Sin costo para ti · se factura a {props.empresa}
@@ -189,11 +219,18 @@ export default function ReservaCupoCorporativo(props: Props) {
                     </p>
                 ) : !confirmado && (
                     <form onSubmit={enviar} className="mt-10 space-y-10">
-                        {/* 1. Día */}
+                        {/* 1. Día (en un evento de un solo día solo se muestra la fecha) */}
+                        {unSoloDia && fechas.length === 1 ? (
+                            <p className="flex items-center gap-2 text-base text-white/80">
+                                <FiCalendar className="text-[#D6A75D]" /> {fechaLarga(fechas[0])}
+                            </p>
+                        ) : unSoloDia && hoy && fechas.length === 0 ? (
+                            <p className="text-white/50 text-sm">Las reservas para este evento ya cerraron.</p>
+                        ) : (
                         <section>
                             <h2 className="text-lg mb-1">1. ¿Qué día?</h2>
                             <p className="text-sm text-white/50 mb-4 font-[family-name:var(--font-sans)]">
-                                El día de {props.aeropuertoTipo === 'DESDE' ? 'tu llegada' : 'tu vuelo'}.
+                                {porPuntos ? 'El día del evento.' : `El día de ${props.aeropuertoTipo === 'DESDE' ? 'tu llegada' : 'tu vuelo'}.`}
                             </p>
                             {hoy && fechas.length === 0 ? (
                                 <p className="text-white/50 text-sm">No hay fechas disponibles por ahora.</p>
@@ -226,9 +263,64 @@ export default function ReservaCupoCorporativo(props: Props) {
                                 />
                             </label>
                         </section>
+                        )}
+
+                        {/* 2. Punto de recogida (links de evento) */}
+                        {fecha && porPuntos && (
+                            <section>
+                                <h2 className="text-lg mb-1">{unSoloDia ? '1.' : '2.'} {ida ? '¿Dónde te recogemos?' : '¿Dónde te dejamos?'}</h2>
+                                <p className="text-sm text-white/50 mb-4 font-[family-name:var(--font-sans)]">
+                                    {ida ? 'Escoge el punto más cercano a ti.' : 'Escoge el punto donde quieres bajarte.'}
+                                    {!unSoloDia && ` ${fechaLarga(fecha)}.`}
+                                </p>
+                                {cargandoHoras ? (
+                                    <p className="flex items-center gap-2 text-sm text-white/50"><FiLoader className="animate-spin" /> Buscando puntos…</p>
+                                ) : puntos.length > 0 ? (
+                                    <div className="grid gap-2.5 sm:grid-cols-2">
+                                        {puntos.flatMap(({ lugar, salidas }) =>
+                                            salidas.map((h) => {
+                                                const lleno = h.disponibles === 0;
+                                                const off = lleno || h.yaPaso;
+                                                const sel = h.horarioId === horarioId;
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        key={h.horarioId}
+                                                        disabled={off}
+                                                        onClick={() => setHorarioId(h.horarioId)}
+                                                        aria-pressed={sel}
+                                                        className={chip(sel, off)}
+                                                    >
+                                                        <span className="flex items-start gap-2 text-lg leading-snug">
+                                                            <FiMapPin className={`mt-1 shrink-0 ${sel ? 'text-[#F2C94C]' : 'text-[#D6A75D]'}`} />
+                                                            {lugar}
+                                                        </span>
+                                                        <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/60 font-[family-name:var(--font-sans)]">
+                                                            <span className="flex items-center gap-1"><FiClock className="shrink-0" />{ida ? 'Sale' : 'Sale del evento'} {horaBonita(h.hora)}</span>
+                                                            <span className="flex items-center gap-1">
+                                                                <FiUsers className="shrink-0" />
+                                                                {h.yaPaso ? 'Ya salió' : lleno ? 'Lleno' : `${h.disponibles} de ${h.capacidad} libres`}
+                                                            </span>
+                                                        </span>
+                                                        <span className="mt-2 block h-1 rounded-full bg-white/10 overflow-hidden">
+                                                            <span
+                                                                className="block h-full bg-[#D6A75D]"
+                                                                style={{ width: `${((h.capacidad - h.disponibles) / h.capacidad) * 100}%` }}
+                                                            />
+                                                        </span>
+                                                    </button>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                ) : (
+                                    !error && <p className="text-sm text-white/50">No hay puntos de recogida para ese día.</p>
+                                )}
+                            </section>
+                        )}
 
                         {/* 2. Hora */}
-                        {fecha && (
+                        {fecha && !porPuntos && (
                             <section>
                                 <h2 className="text-lg mb-1">2. ¿A qué hora?</h2>
                                 <p className="text-sm text-white/50 mb-4 font-[family-name:var(--font-sans)]">
@@ -278,17 +370,19 @@ export default function ReservaCupoCorporativo(props: Props) {
                         {/* 3. Datos */}
                         {horaSel && (
                             <section>
-                                <h2 className="text-lg mb-4">3. Tus datos</h2>
+                                <h2 className="text-lg mb-4">{porPuntos && unSoloDia ? '2.' : '3.'} Tus datos</h2>
                                 <div className="grid gap-3 sm:grid-cols-2">
                                     <label className="sm:col-span-2 block">
                                         <span className="text-xs text-white/60">Nombre completo *</span>
                                         <input required value={form.nombre} onChange={set('nombre')} className={inputCls} autoComplete="name" />
                                     </label>
-                                    <label className="block">
-                                        <span className="text-xs text-white/60">Número de vuelo (opcional)</span>
-                                        <input value={form.numeroVuelo} onChange={set('numeroVuelo')} placeholder="Ej. AV9301" className={`${inputCls} uppercase placeholder:normal-case`} />
-                                    </label>
-                                    <label className="block">
+                                    {!porPuntos && (
+                                        <label className="block">
+                                            <span className="text-xs text-white/60">Número de vuelo (opcional)</span>
+                                            <input value={form.numeroVuelo} onChange={set('numeroVuelo')} placeholder="Ej. AV9301" className={`${inputCls} uppercase placeholder:normal-case`} />
+                                        </label>
+                                    )}
+                                    <label className={porPuntos ? 'sm:col-span-2 block' : 'block'}>
                                         <span className="text-xs text-white/60">WhatsApp *</span>
                                         <input required type="tel" value={form.telefono} onChange={set('telefono')} placeholder="+57 300 000 0000" className={inputCls} autoComplete="tel" />
                                     </label>
@@ -314,14 +408,16 @@ export default function ReservaCupoCorporativo(props: Props) {
                                 className="w-full rounded-xl bg-[#D6A75D] py-4 text-base text-black transition-colors hover:bg-[#F2C94C] disabled:opacity-50 flex items-center justify-center gap-2"
                             >
                                 {enviando && <FiLoader className="animate-spin" />}
-                                Reservar · {fechaLarga(fecha)}, {horaBonita(horaSel.hora)}
+                                {porPuntos
+                                    ? `Reservar · ${horaSel.lugar}, ${horaBonita(horaSel.hora)}`
+                                    : `Reservar · ${fechaLarga(fecha)}, ${horaBonita(horaSel.hora)}`}
                             </button>
                         )}
                     </form>
                 )}
 
                 <footer className="mt-16 text-center text-xs text-white/35 font-[family-name:var(--font-sans)]">
-                    ¿Dudas o cambio de vuelo?{' '}
+                    {porPuntos ? '¿Dudas o cambio de punto?' : '¿Dudas o cambio de vuelo?'}{' '}
                     <a href="https://wa.me/573175177409" target="_blank" rel="noopener noreferrer" className="text-[#D6A75D]">
                         Escríbenos por WhatsApp
                     </a>

@@ -1,11 +1,13 @@
 import { randomInt } from 'crypto';
-import { AeropuertoNombre, AeropuertoTipo, EstadoReserva, Idioma, MetodoPago, Prisma } from '@prisma/client';
+import { AeropuertoNombre, AeropuertoTipo, EstadoReserva, Idioma, MetodoPago, ModoCorporativo, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
     TZ_COLOMBIA,
     partesColombia,
     ladoCiudad,
     etiquetaRuta,
+    claveHorario,
+    rutaDeSalida,
     fechaReservable,
     type ReglasDisponibilidad,
 } from '@/lib/corporativo-horarios';
@@ -13,6 +15,10 @@ import { categoriaDeServicio, modeloPrecioDeServicio } from '@/lib/servicio-cate
 
 /**
  * Servicio corporativo por cupos.
+ *
+ * Dos modos: AEROPUERTO (el funcionario escoge la hora según su vuelo) y PUNTOS (escoge su
+ * punto de recogida, ej. "Estación Sabaneta", para ir a o volver de un evento). En PUNTOS cada
+ * fila del horario es lugar + hora, y cada lugar/hora es su propia salida (un vehículo).
  *
  * Un aliado con `corporativoActivo` tiene uno o más eventos (un link por aeropuerto +
  * sentido). Cada evento tiene un **horario diario** (`HorarioCorporativo`: las horas que se
@@ -84,6 +90,11 @@ export function parseAeropuerto(v: unknown): AeropuertoNombre {
     throw new CupoError('Aeropuerto inválido (JMC u Olaya Herrera)');
 }
 
+export function parseModo(v: unknown): ModoCorporativo {
+    if (v === ModoCorporativo.AEROPUERTO || v === ModoCorporativo.PUNTOS) return v;
+    throw new CupoError('Tipo de link inválido (aeropuerto o puntos de recogida)');
+}
+
 export function parseSentido(v: unknown): AeropuertoTipo {
     if (v === AeropuertoTipo.DESDE || v === AeropuertoTipo.HACIA) return v;
     throw new CupoError('Sentido inválido (bajada o subida)');
@@ -101,20 +112,30 @@ export function parsePrecio(v: unknown, campo = 'Precio por persona'): number | 
 export interface HorarioInput {
     id?: string;
     hora: string;
+    /** Punto de recogida (modo PUNTOS); '' en modo AEROPUERTO. */
+    lugar: string;
     capacidad: number;
     precioPorPersona: number | null;
     vehiculo: string | null;
     activo: boolean;
 }
 
-export function parseHorarios(raw: unknown): HorarioInput[] {
+/** Nombre legible de una fila del horario, ej. "Estación Sabaneta · 18:00" o "las 14:00". */
+export const nombreHorario = (h: { lugar?: string | null; hora: string }) => (h.lugar ? `${h.lugar} · ${h.hora}` : `las ${h.hora}`);
+
+export function parseHorarios(raw: unknown, modo: ModoCorporativo = ModoCorporativo.AEROPUERTO): HorarioInput[] {
     if (!Array.isArray(raw)) return [];
-    const horas = new Set<string>();
+    const claves = new Set<string>();
     return raw.map((h) => {
         const hora = String(h?.hora ?? '');
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) throw new CupoError(`Hora inválida: ${hora || '(vacía)'}`);
-        if (horas.has(hora)) throw new CupoError(`La hora ${hora} está repetida`);
-        horas.add(hora);
+        const lugar = modo === ModoCorporativo.PUNTOS ? String(h?.lugar ?? '').trim().slice(0, 120) : '';
+        if (modo === ModoCorporativo.PUNTOS && !lugar) throw new CupoError(`Escribe el punto de recogida de la salida de las ${hora}`);
+        const clave = claveHorario({ lugar, hora });
+        if (claves.has(clave)) {
+            throw new CupoError(lugar ? `${lugar} a las ${hora} está repetido` : `La hora ${hora} está repetida`);
+        }
+        claves.add(clave);
         const capacidad = Number(h?.capacidad ?? 15);
         if (!Number.isInteger(capacidad) || capacidad < 1 || capacidad > 100) {
             throw new CupoError('Puestos inválidos (1–100)');
@@ -122,6 +143,7 @@ export function parseHorarios(raw: unknown): HorarioInput[] {
         return {
             id: typeof h?.id === 'string' && h.id ? h.id : undefined,
             hora,
+            lugar,
             capacidad,
             precioPorPersona: parsePrecio(h?.precioPorPersona, `Precio de las ${hora}`),
             vehiculo: h?.vehiculo ? String(h.vehiculo).trim() : null,
@@ -214,14 +236,15 @@ async function codigoReservaUnico(tx: Tx): Promise<string> {
     }
 }
 
-/** Servicio de las reservas: el elegido en el evento o, si no, uno activo de aeropuerto. */
-async function servicioParaEvento(tx: Tx, servicioId: string | null) {
+/** Servicio de las reservas: el elegido en el evento o, si no, uno activo de aeropuerto (o de traslado en modo PUNTOS). */
+async function servicioParaEvento(tx: Tx, servicioId: string | null, modo: ModoCorporativo) {
     if (servicioId) {
         const s = await tx.servicio.findFirst({ where: { id: servicioId } });
         if (s) return s;
     }
+    const tipo = modo === ModoCorporativo.PUNTOS ? { esTraslado: true } : { esAeropuerto: true };
     const s =
-        (await tx.servicio.findFirst({ where: { activo: true, esAeropuerto: true }, orderBy: { createdAt: 'asc' } })) ??
+        (await tx.servicio.findFirst({ where: { activo: true, ...tipo }, orderBy: { createdAt: 'asc' } })) ??
         (await tx.servicio.findFirst({ where: { activo: true }, orderBy: { createdAt: 'asc' } }));
     if (!s) throw new CupoError('No hay ningún servicio activo para crear las reservas de las salidas');
     return s;
@@ -260,13 +283,16 @@ export async function sincronizarReservaDeTurno(tx: Tx, turnoId: string) {
     const precio = precioDeTurno(turno, evento);
     const total = turno.cupos.length * precio;
     const { fecha, hora } = partesColombia(turno.fechaHora);
-    const servicio = await servicioParaEvento(tx, evento.servicioId);
+    const servicio = await servicioParaEvento(tx, evento.servicioId, evento.modo);
+    const porPuntos = evento.modo === ModoCorporativo.PUNTOS;
+    const ruta = rutaDeSalida(evento, turno.lugar);
 
     const lista = turno.cupos
         .map((c, i) => `${i + 1}. ${c.nombre} — ${c.telefono}${c.numeroVuelo ? ` — vuelo ${c.numeroVuelo}` : ''}`)
         .join('\n');
     const notas =
-        `Corporativo ${evento.empresa} · ${etiquetaRuta(evento.aeropuertoNombre, evento.aeropuertoTipo)} · ${evento.origen} → ${evento.destino}\n` +
+        `Corporativo ${evento.empresa} · ${etiquetaRuta(evento.aeropuertoNombre, evento.aeropuertoTipo, evento.modo)} · ${ruta.origen} → ${ruta.destino}\n` +
+        (porPuntos && turno.lugar ? `Punto de recogida: ${turno.lugar}\n` : '') +
         `Vehículo: ${turno.vehiculo || '—'} · Pasajeros ${turno.cupos.length}/${turno.capacidad}\n${lista}`;
 
     const data = {
@@ -285,16 +311,25 @@ export async function sincronizarReservaDeTurno(tx: Tx, turnoId: string) {
         aliadoId: evento.aliadoId,
         esReservaAliado: !!evento.aliadoId,
         origen: `${PREFIJO_ORIGEN}${evento.codigo}`,
-        aeropuertoNombre: evento.aeropuertoNombre,
-        datos: {
-            aeropuertoTipo: evento.aeropuertoTipo,
-            aeropuertoNombre: evento.aeropuertoNombre,
-            // En traslados de aeropuerto `lugarRecogida` es el punto en la ciudad (destino si
-            // bajan del aeropuerto, origen si suben): así lo leen el admin y los correos.
-            lugarRecogida: ladoCiudad(evento.aeropuertoTipo, evento.origen, evento.destino),
-            trasladoDestino: evento.destino,
-            corporativo: { eventoId: evento.id, turnoId: turno.id, capacidad: turno.capacidad, precioPorPersona: precio },
-        } as Prisma.InputJsonValue,
+        aeropuertoNombre: porPuntos ? null : evento.aeropuertoNombre,
+        datos: (porPuntos
+            ? {
+                  // Traslado normal: se recoge en `lugarRecogida` y se deja en `trasladoDestino`.
+                  lugarRecogida: ruta.origen,
+                  trasladoDestino: ruta.destino,
+                  corporativo: {
+                      eventoId: evento.id, turnoId: turno.id, capacidad: turno.capacidad, precioPorPersona: precio, lugar: turno.lugar,
+                  },
+              }
+            : {
+                  aeropuertoTipo: evento.aeropuertoTipo,
+                  aeropuertoNombre: evento.aeropuertoNombre,
+                  // En traslados de aeropuerto `lugarRecogida` es el punto en la ciudad (destino si
+                  // bajan del aeropuerto, origen si suben): así lo leen el admin y los correos.
+                  lugarRecogida: ladoCiudad(evento.aeropuertoTipo, evento.origen, evento.destino),
+                  trasladoDestino: evento.destino,
+                  corporativo: { eventoId: evento.id, turnoId: turno.id, capacidad: turno.capacidad, precioPorPersona: precio },
+              }) as Prisma.InputJsonValue,
         notas,
         notasInternas: `Salida corporativa. Pasajeros y total se recalculan solos desde /admin/dashboard/corporativo/${evento.id}`,
     };
@@ -348,7 +383,7 @@ async function cargarHorario(horarioId: string): Promise<HorarioConEvento> {
  */
 async function salidaParaFecha(horario: HorarioConEvento, fecha: string) {
     const fechaHora = fechaHoraColombia(fecha, horario.hora);
-    const where = { eventoId_fechaHora: { eventoId: horario.eventoId, fechaHora } };
+    const where = { eventoId_lugar_fechaHora: { eventoId: horario.eventoId, lugar: horario.lugar, fechaHora } };
     const existente = await prisma.turnoCorporativo.findUnique({ where });
     if (existente) return existente;
     try {
@@ -357,6 +392,7 @@ async function salidaParaFecha(horario: HorarioConEvento, fecha: string) {
                 eventoId: horario.eventoId,
                 horarioId: horario.id,
                 fechaHora,
+                lugar: horario.lugar,
                 capacidad: horario.capacidad,
                 precioPorPersona: horario.precioPorPersona ?? horario.evento.precioPorPersona,
                 vehiculo: horario.vehiculo,
@@ -386,7 +422,7 @@ async function ocuparSalida(
         });
         if (!turno) throw new CupoError('La salida ya no existe, intenta de nuevo', 409);
         if (turno._count.cupos >= turno.capacidad) {
-            throw new CupoError('Esta hora ya está llena, escoge otra', 409);
+            throw new CupoError(turno.lugar ? `${turno.lugar} ya está lleno, escoge otro punto` : 'Esta hora ya está llena, escoge otra', 409);
         }
 
         if ('moverCupoId' in accion) {
@@ -410,7 +446,7 @@ async function ocuparSalida(
             const cuando = formatHoraColombia(existente.turno.fechaHora, {
                 day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: true,
             });
-            throw new CupoError(`Ya tienes un cupo reservado con este correo (${cuando}). Si cambió tu vuelo, escríbenos.`, 409);
+            throw new CupoError(`Ya tienes un cupo reservado con este correo (${cuando}). Si necesitas cambiarlo, escríbenos.`, 409);
         }
         const cupo = await tx.cupoCorporativo.create({ data: { ...datos, eventoId, turnoId } });
         await sincronizarReservaDeTurno(tx, turnoId);
@@ -508,16 +544,17 @@ export async function guardarHorarios(eventoId: string, horarios: HorarioInput[]
             for (const a of actuales) {
                 const futuros = a.turnos.reduce((s, t) => s + t._count.cupos, 0);
                 const nuevo = horarios.find((h) => h.id === a.id);
+                const nombre = nombreHorario(a);
                 if (!nuevo && futuros > 0) {
-                    throw new CupoError(`Las ${a.hora} tienen ${futuros} cupo(s) en fechas próximas: muévelos o libéralos antes de quitar esa hora`);
+                    throw new CupoError(`${nombre} tiene ${futuros} cupo(s) en fechas próximas: muévelos o libéralos antes de quitar esa salida`);
                 }
-                if (nuevo && nuevo.hora !== a.hora && futuros > 0) {
-                    throw new CupoError(`Las ${a.hora} tienen cupos en fechas próximas: no se puede cambiar la hora (crea una hora nueva)`);
+                if (nuevo && (nuevo.hora !== a.hora || nuevo.lugar !== a.lugar) && futuros > 0) {
+                    throw new CupoError(`${nombre} tiene cupos en fechas próximas: no se puede cambiar la hora ni el lugar (crea una salida nueva y mueve a los pasajeros)`);
                 }
                 if (nuevo) {
                     const maxOcupado = Math.max(0, ...a.turnos.map((t) => t._count.cupos));
                     if (nuevo.capacidad < maxOcupado) {
-                        throw new CupoError(`Las ${a.hora} ya tienen ${maxOcupado} cupos en una fecha: los puestos no pueden ser menos`);
+                        throw new CupoError(`${nombre} ya tiene ${maxOcupado} cupos en una fecha: los puestos no pueden ser menos`);
                     }
                 }
             }

@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { FiAlertCircle, FiArrowRight, FiUsers } from 'react-icons/fi';
-import { AEROPUERTOS, type AeropuertoCorp, type SentidoCorp } from '@/lib/corporativo-horarios';
+import { AEROPUERTOS, type AeropuertoCorp, type ModoCorp, type SentidoCorp } from '@/lib/corporativo-horarios';
 import ReservationWizard from '@/components/reservas/ReservationWizard';
 import TransporteMunicipalModal from '@/components/reservas/TransporteMunicipalModal';
 import ServiceCatalog from '@/components/reservas/ServiceCatalog';
@@ -52,6 +52,7 @@ interface LinkCorporativo {
     descripcion: string | null;
     aeropuertoNombre: AeropuertoCorp;
     aeropuertoTipo: SentidoCorp;
+    modo?: ModoCorp;
 }
 
 interface Aliado {
@@ -261,9 +262,13 @@ export default function ReservaAliadoPage() {
                                 {language === 'en' ? 'Corporate transportation' : 'Transporte corporativo'}
                             </h2>
                             <p className="text-sm text-gray-500 mb-4">
-                                {language === 'en'
-                                    ? 'Choose the day and time that best fits your flight and book your seat. No cost to you.'
-                                    : 'Escoge el día y la hora que mejor se ajusten a tu vuelo y reserva tu cupo. Sin costo para ti.'}
+                                {corporativos.every((c) => c.modo === 'PUNTOS')
+                                    ? language === 'en'
+                                        ? 'Choose your pickup point and book your seat. No cost to you.'
+                                        : 'Escoge tu punto de recogida y reserva tu cupo. Sin costo para ti.'
+                                    : language === 'en'
+                                        ? 'Choose the day and time that best fits your flight and book your seat. No cost to you.'
+                                        : 'Escoge el día y la hora que mejor se ajusten a tu vuelo y reserva tu cupo. Sin costo para ti.'}
                             </p>
                             <div className="grid gap-3 sm:grid-cols-2">
                                 {corporativos.map((c) => (
@@ -273,10 +278,16 @@ export default function ReservaAliadoPage() {
                                         className="group rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-[#D6A75D] hover:shadow-md"
                                     >
                                         <p className="text-xs font-semibold uppercase tracking-wider text-[#B8873A]">
-                                            {c.aeropuertoTipo === 'DESDE'
-                                                ? language === 'en' ? 'Arriving flight' : 'Llegada en vuelo'
-                                                : language === 'en' ? 'Departing flight' : 'Salida de vuelo'}
-                                            {' · '}{AEROPUERTOS[c.aeropuertoNombre].corto}
+                                            {c.modo === 'PUNTOS'
+                                                ? c.aeropuertoTipo === 'HACIA'
+                                                    ? language === 'en' ? 'Event · Going' : 'Evento · Ida'
+                                                    : language === 'en' ? 'Event · Return' : 'Evento · Regreso'
+                                                : <>
+                                                    {c.aeropuertoTipo === 'DESDE'
+                                                        ? language === 'en' ? 'Arriving flight' : 'Llegada en vuelo'
+                                                        : language === 'en' ? 'Departing flight' : 'Salida de vuelo'}
+                                                    {' · '}{AEROPUERTOS[c.aeropuertoNombre].corto}
+                                                </>}
                                         </p>
                                         <p className="mt-1 text-lg font-semibold text-gray-900">{c.titulo}</p>
                                         <p className="mt-1 text-sm text-gray-500">{c.origen} → {c.destino}</p>

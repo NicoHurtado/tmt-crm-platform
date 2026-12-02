@@ -116,7 +116,11 @@ export default function CorporativoReservasView({ reservas }: Props) {
       const horas = Array.from(porHora.entries())
         .map(([hora, salidas]) => ({
           hora,
-          salidas: salidas.sort((a, b) => a.turnoCorporativo!.evento.empresa.localeCompare(b.turnoCorporativo!.evento.empresa)),
+          salidas: salidas.sort(
+            (a, b) =>
+              a.turnoCorporativo!.evento.empresa.localeCompare(b.turnoCorporativo!.evento.empresa) ||
+              (a.turnoCorporativo!.lugar ?? '').localeCompare(b.turnoCorporativo!.lugar ?? '')
+          ),
         }))
         .sort((a, b) => a.hora.localeCompare(b.hora))
       const salidas = horas.flatMap((h) => h.salidas)
@@ -148,7 +152,8 @@ export default function CorporativoReservasView({ reservas }: Props) {
         fecha: fechaDe(r),
         hora: r.hora,
         empresa: t.evento.empresa,
-        ruta: t.evento.aeropuertoNombre && t.evento.aeropuertoTipo ? etiquetaRuta(t.evento.aeropuertoNombre, t.evento.aeropuertoTipo) : '',
+        ruta: t.evento.aeropuertoNombre && t.evento.aeropuertoTipo ? etiquetaRuta(t.evento.aeropuertoNombre, t.evento.aeropuertoTipo, t.evento.modo) : '',
+        punto: t.lugar ?? '',
         reserva: r.codigo,
         conductor: r.conductor?.nombre ?? 'Sin asignar',
         nombre: c.nombre,
@@ -388,9 +393,10 @@ export default function CorporativoReservasView({ reservas }: Props) {
                                 <p className="text-sm font-semibold text-neutral-800">{t.evento.empresa}</p>
                                 {t.evento.aeropuertoNombre && t.evento.aeropuertoTipo && (
                                   <span className="inline-block mt-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-                                    {etiquetaRuta(t.evento.aeropuertoNombre, t.evento.aeropuertoTipo)}
+                                    {etiquetaRuta(t.evento.aeropuertoNombre, t.evento.aeropuertoTipo, t.evento.modo)}
                                   </span>
                                 )}
+                                {t.lugar && <p className="mt-0.5 text-xs text-neutral-600">📍 {t.lugar}</p>}
                               </div>
                               <div className="w-24">
                                 <p className={`text-xs font-medium ${ocupados >= t.capacidad ? 'text-red-600' : 'text-neutral-700'}`}>

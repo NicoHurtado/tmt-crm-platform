@@ -26,6 +26,7 @@ export async function GET(req: NextRequest) {
             origen: true,
             destino: true,
             descripcion: true,
+            modo: true,
             aeropuertoNombre: true,
             aeropuertoTipo: true,
         },

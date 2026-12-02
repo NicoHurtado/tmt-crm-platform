@@ -10,6 +10,7 @@ import {
     parseAeropuerto,
     parseDisponibilidad,
     parseHorarios,
+    parseModo,
     parsePrecio,
     parseSentido,
     validarCodigoLink,
@@ -34,7 +35,7 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
         where: { id: params.id },
         include: {
             aliado: { select: { id: true, nombre: true, codigo: true, email: true, contacto: true, corporativoActivo: true } },
-            horarios: { orderBy: { hora: 'asc' } },
+            horarios: { orderBy: [{ hora: 'asc' }, { lugar: 'asc' }] },
             turnos: {
                 orderBy: { fechaHora: 'asc' },
                 include: {
@@ -83,13 +84,15 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
             if (otro && otro.id !== existe.id) throw new CupoError(`El link /corporativo/${codigo} ya está en uso`);
             data.codigo = codigo;
         }
-        // Cambiar aeropuerto o sentido con gente ya inscrita mezclaría dos servicios
+        // Cambiar tipo, aeropuerto o sentido con gente ya inscrita mezclaría dos servicios
         // distintos en el mismo link: en ese caso se crea un link nuevo.
+        const nuevoModo = body.modo !== undefined ? parseModo(body.modo) : existe.modo;
         const nuevoAeropuerto = body.aeropuertoNombre !== undefined ? parseAeropuerto(body.aeropuertoNombre) : existe.aeropuertoNombre;
         const nuevoSentido = body.aeropuertoTipo !== undefined ? parseSentido(body.aeropuertoTipo) : existe.aeropuertoTipo;
-        if (nuevoAeropuerto !== existe.aeropuertoNombre || nuevoSentido !== existe.aeropuertoTipo) {
+        if (nuevoModo !== existe.modo || nuevoAeropuerto !== existe.aeropuertoNombre || nuevoSentido !== existe.aeropuertoTipo) {
             const cupos = await prisma.cupoCorporativo.count({ where: { eventoId: existe.id } });
-            if (cupos > 0) throw new CupoError('Este link ya tiene cupos: para otro aeropuerto o sentido crea un evento nuevo');
+            if (cupos > 0) throw new CupoError('Este link ya tiene cupos: para otro tipo, aeropuerto o sentido crea un evento nuevo');
+            data.modo = nuevoModo;
             data.aeropuertoNombre = nuevoAeropuerto;
             data.aeropuertoTipo = nuevoSentido;
         }
@@ -98,8 +101,10 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
             if (!aliado) throw new CupoError('El evento debe tener un aliado');
             data.aliadoId = aliado.id;
         }
-        const horarios = body.horarios !== undefined ? parseHorarios(body.horarios) : undefined;
-        if (horarios && horarios.length === 0) throw new CupoError('El horario debe tener al menos una hora');
+        const horarios = body.horarios !== undefined ? parseHorarios(body.horarios, nuevoModo) : undefined;
+        if (horarios && horarios.length === 0) {
+            throw new CupoError(nuevoModo === 'PUNTOS' ? 'Agrega al menos un punto de recogida' : 'El horario debe tener al menos una hora');
+        }
 
         const evento = await prisma.eventoCorporativo.update({ where: { id: params.id }, data });
         // Recalcula las salidas próximas (puestos, precio, empresa, link…) y sus reservas.

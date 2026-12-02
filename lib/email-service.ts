@@ -335,6 +335,8 @@ export async function sendCupoCorporativoEmail(datos: {
   salida: string;
   numeroVuelo?: string | null;
   linkEvento: string;
+  /** Link por puntos de recogida (evento): el texto no habla de vuelos. */
+  porPuntos?: boolean;
 }) {
   const fila = (k: string, v: string) =>
     `<tr><td style="padding:6px 0;color:#6b7280;font-size:13px;width:140px;">${k}</td><td style="padding:6px 0;color:#111827;font-size:14px;font-weight:600;">${v}</td></tr>`;
@@ -349,8 +351,12 @@ export async function sendCupoCorporativoEmail(datos: {
       ${fila('Hacia', esc(datos.destino))}
       ${datos.numeroVuelo ? fila('Tu vuelo', esc(datos.numeroVuelo)) : ''}
     </table>
-    <p style="margin:0 0 20px;font-size:13px;color:#4b5563;">Preséntate en el punto de encuentro unos minutos antes de la hora de salida. Si tu vuelo cambia, escríbenos por WhatsApp para moverte de turno.</p>
-    <p style="margin:0 0 24px;"><a href="${datos.linkEvento}" style="color:#D6A75D;font-size:13px;">Ver horarios del evento</a></p>
+    <p style="margin:0 0 20px;font-size:13px;color:#4b5563;">${
+      datos.porPuntos
+        ? 'Preséntate en tu punto de recogida unos minutos antes de la hora de salida. Si necesitas cambiar de punto, escríbenos por WhatsApp.'
+        : 'Preséntate en el punto de encuentro unos minutos antes de la hora de salida. Si tu vuelo cambia, escríbenos por WhatsApp para moverte de turno.'
+    }</p>
+    <p style="margin:0 0 24px;"><a href="${datos.linkEvento}" style="color:#D6A75D;font-size:13px;">${datos.porPuntos ? 'Ver puntos de recogida' : 'Ver horarios del evento'}</a></p>
   `);
   await transporter.sendMail({
     from: FROM,

@@ -434,7 +434,8 @@ export default function AdminReservaDetails({ params }: { params: { id: string }
                         <p className="text-sm text-indigo-800">
                             <strong>
                                 Salida corporativa · {reserva.turnoCorporativo.evento.empresa} ·{' '}
-                                {etiquetaRuta(reserva.turnoCorporativo.evento.aeropuertoNombre, reserva.turnoCorporativo.evento.aeropuertoTipo)}
+                                {etiquetaRuta(reserva.turnoCorporativo.evento.aeropuertoNombre, reserva.turnoCorporativo.evento.aeropuertoTipo, reserva.turnoCorporativo.evento.modo)}
+                                {reserva.turnoCorporativo.lugar && ` · ${reserva.turnoCorporativo.lugar}`}
                             </strong>
                             {' · '}{reserva.turnoCorporativo._count.cupos} de {reserva.turnoCorporativo.capacidad} puestos reservados.
                             {' '}Pasajeros y total se actualizan solos con los cupos.

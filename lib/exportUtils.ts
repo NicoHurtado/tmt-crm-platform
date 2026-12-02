@@ -226,6 +226,8 @@ export const exportarPasajerosCorporativo = (
         hora: string;
         empresa: string;
         ruta: string;
+        /** Punto de recogida (links por puntos). */
+        punto?: string;
         reserva: string;
         conductor: string;
         nombre: string;
@@ -242,6 +244,7 @@ export const exportarPasajerosCorporativo = (
         'HORA': f.hora,
         'EMPRESA': f.empresa,
         'RUTA': f.ruta,
+        'PUNTO DE RECOGIDA': f.punto ?? '',
         'RESERVA': f.reserva,
         'CONDUCTOR': f.conductor,
         'PASAJERO': f.nombre,

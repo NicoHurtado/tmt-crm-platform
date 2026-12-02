@@ -8,6 +8,8 @@ const OFFSET_MS = 5 * 3600 * 1000;
 
 export interface HorarioGenerado {
     hora: string;
+    /** Punto de recogida (modo PUNTOS); '' en modo AEROPUERTO. */
+    lugar: string;
     capacidad: number;
     vehiculo: string;
     activo: boolean;
@@ -46,9 +48,42 @@ export function generarHorarios(horaInicio: string, cantidad: number, intervaloM
         const total = h * 60 + m + i * intervaloMin;
         const hh = String(Math.floor(total / 60) % 24).padStart(2, '0');
         const mm = String(total % 60).padStart(2, '0');
-        return { hora: `${hh}:${mm}`, capacidad, vehiculo: 'Van', activo: true };
+        return { hora: `${hh}:${mm}`, lugar: '', capacidad, vehiculo: 'Van', activo: true };
     });
 }
+
+/** Una salida por cada punto de recogida, todas a la misma hora (ej. Bello, Itagüí… a las 6 p. m.). */
+export function generarPuntos(lugares: string[], hora: string, capacidad: number): HorarioGenerado[] {
+    const vistos = new Set<string>();
+    return lugares
+        .map((l) => l.trim())
+        .filter((l) => l && !vistos.has(l.toLowerCase()) && vistos.add(l.toLowerCase()))
+        .map((lugar) => ({ hora, lugar, capacidad, vehiculo: 'Van', activo: true }));
+}
+
+/** Puntos de recogida típicos del Valle de Aburrá (sugerencias del formulario, editables). */
+export const PUNTOS_SUGERIDOS = [
+    'Estación Niquía (Bello)',
+    'Estación Bello',
+    'Estación Madera',
+    'Estación Caribe',
+    'Estación Universidad',
+    'Estación Parque Berrío',
+    'Estación San Antonio',
+    'Estación Industriales',
+    'Estación Poblado',
+    'Estación Aguacatala',
+    'Estación Ayurá (Envigado)',
+    'Estación Envigado',
+    'Estación Itagüí',
+    'Estación Sabaneta',
+    'Estación La Estrella',
+    'Estación Estadio',
+    'Estación San Javier',
+];
+
+/** Clave de una salida del horario: el mismo lugar no puede repetir hora. */
+export const claveHorario = (h: { lugar?: string | null; hora: string }) => `${(h.lugar ?? '').trim().toLowerCase()}|${h.hora}`;
 
 // ─── Disponibilidad ──────────────────────────────────────────────────────────
 
@@ -93,11 +128,56 @@ export const SENTIDOS: Record<SentidoCorp, { label: string; corto: string; slug:
     HACIA: { label: 'Ciudad → aeropuerto (subida)', corto: 'Subida', slug: 'subida', vuelo: 'la salida de tu vuelo' },
 };
 
-/** Etiqueta corta para listas y badges, ej. "JMC (Rionegro) · Bajada". */
-export const etiquetaRuta = (a: AeropuertoCorp, s: SentidoCorp) => `${AEROPUERTOS[a].corto} · ${SENTIDOS[s].corto}`;
+// ─── Modo: por hora (aeropuerto) o por punto de recogida (evento) ────────────
 
-/** Sufijo del link para cada combinación, ej. `jmc-bajada`. */
-export const sufijoLink = (a: AeropuertoCorp, s: SentidoCorp) => `${AEROPUERTOS[a].slug}-${SENTIDOS[s].slug}`;
+/** AEROPUERTO = escogen la hora según su vuelo · PUNTOS = escogen su punto de recogida. */
+export type ModoCorp = 'AEROPUERTO' | 'PUNTOS';
+
+export const MODOS: Record<ModoCorp, { label: string; ayuda: string }> = {
+    AEROPUERTO: {
+        label: 'Aeropuerto · por horas',
+        ayuda: 'El funcionario escoge la hora de salida según su vuelo.',
+    },
+    PUNTOS: {
+        label: 'Evento · por puntos de recogida',
+        ayuda: 'El funcionario escoge su punto de recogida (ej. Estación Sabaneta, Bello) para ir a o volver de un evento.',
+    },
+};
+
+/** En modo PUNTOS el lugar fijo es el evento: HACIA = ida (punto → evento) · DESDE = regreso (evento → punto). */
+export const SENTIDOS_EVENTO: Record<SentidoCorp, { label: string; corto: string; slug: string }> = {
+    HACIA: { label: 'Ida: puntos de recogida → evento', corto: 'Ida', slug: 'ida' },
+    DESDE: { label: 'Regreso: evento → puntos de recogida', corto: 'Regreso', slug: 'regreso' },
+};
+
+/** Etiqueta corta para listas y badges, ej. "JMC (Rionegro) · Bajada" o "Puntos · Ida". */
+export const etiquetaRuta = (a: AeropuertoCorp, s: SentidoCorp, modo: ModoCorp = 'AEROPUERTO') =>
+    modo === 'PUNTOS' ? `Puntos · ${SENTIDOS_EVENTO[s].corto}` : `${AEROPUERTOS[a].corto} · ${SENTIDOS[s].corto}`;
+
+/** Sufijo del link para cada combinación, ej. `jmc-bajada` o `ida`. */
+export const sufijoLink = (a: AeropuertoCorp, s: SentidoCorp, modo: ModoCorp = 'AEROPUERTO') =>
+    modo === 'PUNTOS' ? SENTIDOS_EVENTO[s].slug : `${AEROPUERTOS[a].slug}-${SENTIDOS[s].slug}`;
+
+/** Origen, destino y título por defecto de un link por puntos de recogida. */
+export function rutaEventoPorDefecto(s: SentidoCorp, lugarEvento = 'Lugar del evento') {
+    return s === 'HACIA'
+        ? { origen: 'Puntos de recogida', destino: lugarEvento, titulo: `Transporte a ${lugarEvento}` }
+        : { origen: lugarEvento, destino: 'Puntos de recogida', titulo: `Regreso desde ${lugarEvento}` };
+}
+
+/** El lugar del evento (lado fijo) de un link por puntos. */
+export const lugarEvento = (s: SentidoCorp, origen: string, destino: string) => (s === 'HACIA' ? destino : origen);
+
+/** Desde dónde y hacia dónde va una salida concreta (en modo PUNTOS, el punto reemplaza el lado variable). */
+export function rutaDeSalida(
+    evento: { modo: ModoCorp; aeropuertoTipo: SentidoCorp; origen: string; destino: string },
+    lugar: string | null | undefined
+) {
+    if (evento.modo !== 'PUNTOS' || !lugar) return { origen: evento.origen, destino: evento.destino };
+    return evento.aeropuertoTipo === 'HACIA'
+        ? { origen: lugar, destino: evento.destino }
+        : { origen: evento.origen, destino: lugar };
+}
 
 /** Origen, destino y título por defecto según aeropuerto, sentido y el lugar en la ciudad. */
 export function rutaPorDefecto(a: AeropuertoCorp, s: SentidoCorp, ciudad = 'Medellín') {

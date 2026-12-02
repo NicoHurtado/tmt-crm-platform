@@ -9,11 +9,14 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata({ params }: { params: { codigo: string } }): Promise<Metadata> {
     const evento = await prisma.eventoCorporativo.findUnique({
         where: { codigo: params.codigo },
-        select: { empresa: true, titulo: true, origen: true, destino: true },
+        select: { empresa: true, titulo: true, origen: true, destino: true, modo: true },
     });
     if (!evento) return { title: 'Transportes Medellín Travel', robots: { index: false, follow: false } };
     const title = `${evento.empresa} · Reserva tu cupo de transporte`;
-    const description = `${evento.titulo}: ${evento.origen} → ${evento.destino}. Escoge el día y la hora que mejor se ajusten a tu vuelo. Sin costo para ti.`;
+    const description =
+        evento.modo === 'PUNTOS'
+            ? `${evento.titulo}: escoge tu punto de recogida y reserva tu cupo. Sin costo para ti.`
+            : `${evento.titulo}: ${evento.origen} → ${evento.destino}. Escoge el día y la hora que mejor se ajusten a tu vuelo. Sin costo para ti.`;
     return {
         title,
         description,
@@ -41,6 +44,7 @@ export default async function EventoCorporativoPage({ params }: { params: { codi
             descripcion={evento.descripcion}
             origen={evento.origen}
             destino={evento.destino}
+            modo={evento.modo}
             aeropuertoNombre={evento.aeropuertoNombre}
             aeropuertoTipo={evento.aeropuertoTipo}
             reglas={{ fechaDesde: evento.fechaDesde, fechaHasta: evento.fechaHasta, diasSemana: evento.diasSemana }}

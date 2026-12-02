@@ -26,7 +26,8 @@ export async function GET(
                 turnoCorporativo: {
                     select: {
                         capacidad: true,
-                        evento: { select: { id: true, empresa: true, aeropuertoNombre: true, aeropuertoTipo: true } },
+                        lugar: true,
+                        evento: { select: { id: true, empresa: true, modo: true, aeropuertoNombre: true, aeropuertoTipo: true } },
                         _count: { select: { cupos: true } },
                     },
                 },

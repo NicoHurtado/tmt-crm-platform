@@ -10,12 +10,19 @@ import { Switch } from '@/components/ui/switch'
 import {
   AEROPUERTOS,
   SENTIDOS,
+  SENTIDOS_EVENTO,
+  MODOS,
   NOMBRES_DIAS,
+  PUNTOS_SUGERIDOS,
   generarHorarios,
+  generarPuntos,
   ladoCiudad,
+  lugarEvento,
+  rutaEventoPorDefecto,
   rutaPorDefecto,
   sufijoLink,
   type AeropuertoCorp,
+  type ModoCorp,
   type SentidoCorp,
 } from '@/lib/corporativo-horarios'
 import { getLocalizedText } from '@/types/multi-language'
@@ -23,6 +30,8 @@ import { getLocalizedText } from '@/types/multi-language'
 export interface HorarioForm {
   id?: string
   hora: string
+  /** Punto de recogida (modo PUNTOS); '' en modo aeropuerto. */
+  lugar: string
   capacidad: number
   vehiculo: string
   activo: boolean
@@ -32,6 +41,7 @@ export interface HorarioForm {
 
 export interface EventoFormData {
   aliadoId: string
+  modo: ModoCorp
   aeropuertoNombre: AeropuertoCorp
   aeropuertoTipo: SentidoCorp
   codigo: string
@@ -55,8 +65,15 @@ export interface EventoFormData {
 const nuevosHorarios = (...args: Parameters<typeof generarHorarios>): HorarioForm[] =>
   generarHorarios(...args).map((h) => ({ ...h, precioPorPersona: '' }))
 
+const nuevosPuntos = (...args: Parameters<typeof generarPuntos>): HorarioForm[] =>
+  generarPuntos(...args).map((h) => ({ ...h, precioPorPersona: '' }))
+
+/** Puntos con los que arranca un link de evento (se editan o se borran). */
+const PUNTOS_INICIALES = ['Estación Niquía (Bello)', 'Estación Itagüí', 'Estación Envigado', 'Estación Sabaneta']
+
 export const EVENTO_VACIO = (aliadoId = ''): EventoFormData => ({
   aliadoId,
+  modo: 'AEROPUERTO',
   aeropuertoNombre: 'JOSE_MARIA_CORDOVA',
   aeropuertoTipo: 'DESDE',
   codigo: '',
@@ -103,6 +120,8 @@ export default function EventoCorporativoForm({
   bloquearRuta?: boolean
 }) {
   const [gen, setGen] = useState({ hora: '14:00', cantidad: 4, intervalo: 60, capacidad: 15 })
+  const [genPuntos, setGenPuntos] = useState({ lugares: PUNTOS_INICIALES.join('\n'), hora: '18:00', capacidad: 15 })
+  const porPuntos = value.modo === 'PUNTOS'
   const [aliados, setAliados] = useState<AliadoPerfil[]>([])
   const [servicios, setServicios] = useState<ServicioOpcion[]>([])
   const [origin, setOrigin] = useState('')
@@ -127,8 +146,8 @@ export default function EventoCorporativoForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aliados, value.aliadoId])
 
-  const linkSugerido = (nombre: string, aero = value.aeropuertoNombre, sent = value.aeropuertoTipo) =>
-    slug(`${nombre}-${sufijoLink(aero, sent)}`)
+  const linkSugerido = (nombre: string, aero = value.aeropuertoNombre, sent = value.aeropuertoTipo, modo = value.modo) =>
+    slug(`${nombre}-${sufijoLink(aero, sent, modo)}`)
   const nombreAliado = aliados.find((x) => x.id === value.aliadoId)?.nombre ?? value.empresa
 
   /** Cambia aeropuerto/sentido y reacomoda origen, destino, título y link (si no los tocaron a mano). */
@@ -144,6 +163,52 @@ export default function EventoCorporativoForm({
       destino: nueva.destino,
       titulo: value.titulo === anterior.titulo ? nueva.titulo : value.titulo,
       codigo: linkAuto && nombreAliado ? linkSugerido(nombreAliado, aero, sent) : value.codigo,
+    })
+  }
+
+  /** Cambia entre link por horas (aeropuerto) y por puntos de recogida (evento): reinicia ruta y horario. */
+  const cambiarModo = (modo: ModoCorp) => {
+    if (modo === value.modo) return
+    const sent: SentidoCorp = modo === 'PUNTOS' ? 'HACIA' : 'DESDE'
+    const ruta = modo === 'PUNTOS' ? rutaEventoPorDefecto(sent) : rutaPorDefecto(value.aeropuertoNombre, sent)
+    const linkAuto = !value.codigo || value.codigo === linkSugerido(nombreAliado)
+    onChange({
+      ...value,
+      modo,
+      aeropuertoTipo: sent,
+      ...ruta,
+      codigo: linkAuto && nombreAliado ? linkSugerido(nombreAliado, value.aeropuertoNombre, sent, modo) : value.codigo,
+      horarios:
+        modo === 'PUNTOS'
+          ? nuevosPuntos(genPuntos.lugares.split(/[\n,]/), genPuntos.hora, genPuntos.capacidad)
+          : nuevosHorarios(gen.hora, gen.cantidad, gen.intervalo, gen.capacidad),
+    })
+  }
+
+  /** Link de evento: cambia ida/regreso conservando el lugar del evento. */
+  const cambiarSentidoEvento = (sent: SentidoCorp) => {
+    const lugar = lugarEvento(value.aeropuertoTipo, value.origen, value.destino)
+    const anterior = rutaEventoPorDefecto(value.aeropuertoTipo, lugar)
+    const nueva = rutaEventoPorDefecto(sent, lugar)
+    const linkAuto = !value.codigo || value.codigo === linkSugerido(nombreAliado)
+    onChange({
+      ...value,
+      aeropuertoTipo: sent,
+      origen: nueva.origen,
+      destino: nueva.destino,
+      titulo: value.titulo === anterior.titulo ? nueva.titulo : value.titulo,
+      codigo: linkAuto && nombreAliado ? linkSugerido(nombreAliado, value.aeropuertoNombre, sent) : value.codigo,
+    })
+  }
+
+  /** Link de evento: el lugar del evento es el destino (ida) o el origen (regreso). */
+  const cambiarLugarEvento = (lugar: string) => {
+    const anterior = rutaEventoPorDefecto(value.aeropuertoTipo, lugarEvento(value.aeropuertoTipo, value.origen, value.destino))
+    const nueva = rutaEventoPorDefecto(value.aeropuertoTipo, lugar || 'Lugar del evento')
+    onChange({
+      ...value,
+      ...(value.aeropuertoTipo === 'HACIA' ? { destino: lugar } : { origen: lugar }),
+      titulo: value.titulo === anterior.titulo ? nueva.titulo : value.titulo,
     })
   }
 
@@ -169,6 +234,17 @@ export default function EventoCorporativoForm({
 
   const agregarHorario = () => {
     const ult = value.horarios[value.horarios.length - 1]
+    if (porPuntos) {
+      const base: HorarioForm = {
+        hora: ult?.hora ?? genPuntos.hora,
+        lugar: '',
+        capacidad: ult?.capacidad ?? genPuntos.capacidad,
+        vehiculo: ult?.vehiculo ?? 'Van',
+        activo: true,
+        precioPorPersona: ult?.precioPorPersona ?? '',
+      }
+      return set('horarios', [...value.horarios, base])
+    }
     const base = ult
       ? { ...nuevosHorarios(ult.hora, 2, 60, ult.capacidad)[1], precioPorPersona: ult.precioPorPersona, vehiculo: ult.vehiculo }
       : nuevosHorarios(gen.hora, 1, 60, gen.capacidad)[0]
@@ -183,10 +259,22 @@ export default function EventoCorporativoForm({
     set('horarios', ordenar([...existentes, ...nuevas]))
   }
 
+  /** Agrega un carro por punto (no repite los que ya están a esa hora). */
+  const aplicarGeneradorPuntos = () => {
+    const generados = nuevosPuntos(genPuntos.lugares.split(/[\n,]/), genPuntos.hora, genPuntos.capacidad)
+    const clave = (h: HorarioForm) => `${h.lugar.trim().toLowerCase()}|${h.hora}`
+    const conservados = value.horarios.filter((h) => h.id || h.lugar.trim())
+    const nuevos = generados.filter((g) => !conservados.some((e) => clave(e) === clave(g)))
+    set('horarios', [...conservados, ...nuevos])
+  }
+
   const toggleDia = (d: number) =>
     set('diasSemana', value.diasSemana.includes(d) ? value.diasSemana.filter((x) => x !== d) : [...value.diasSemana, d].sort())
 
   const selectCls = 'flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm'
+  const cols = porPuntos
+    ? 'sm:grid-cols-[minmax(160px,1.4fr)_110px_72px_110px_1fr_auto_auto]'
+    : 'sm:grid-cols-[120px_80px_130px_1fr_auto_auto]'
 
   return (
     <div className="space-y-6">
@@ -204,6 +292,61 @@ export default function EventoCorporativoForm({
           </p>
         </div>
 
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label>Tipo de link *</Label>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(Object.keys(MODOS) as ModoCorp[]).map((m) => {
+              const on = value.modo === m
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={bloquearRuta && !on}
+                  onClick={() => cambiarModo(m)}
+                  aria-pressed={on}
+                  className={`rounded-md border p-3 text-left transition-colors disabled:opacity-40 ${
+                    on ? 'border-amber-500 bg-amber-50' : 'border-neutral-200 hover:border-neutral-400'
+                  }`}
+                >
+                  <p className="text-sm font-medium text-neutral-900">{MODOS[m].label}</p>
+                  <p className="text-xs text-neutral-500">{MODOS[m].ayuda}</p>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {porPuntos ? (
+          <>
+            <div className="space-y-1.5">
+              <Label>Lugar del evento *</Label>
+              <Input
+                value={lugarEvento(value.aeropuertoTipo, value.origen, value.destino)}
+                onChange={(e) => cambiarLugarEvento(e.target.value)}
+                placeholder="Ej. Hotel Intercontinental, salón Medellín"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Sentido *</Label>
+              <select
+                value={value.aeropuertoTipo}
+                disabled={bloquearRuta}
+                onChange={(e) => cambiarSentidoEvento(e.target.value as SentidoCorp)}
+                className={selectCls}
+              >
+                {(['HACIA', 'DESDE'] as SentidoCorp[]).map((k) => (
+                  <option key={k} value={k}>{SENTIDOS_EVENTO[k].label}</option>
+                ))}
+              </select>
+            </div>
+            <p className="text-xs text-neutral-500 sm:col-span-2 -mt-2">
+              {bloquearRuta
+                ? 'Este link ya tiene cupos: para el otro sentido crea un evento nuevo.'
+                : 'La ida y el regreso son links aparte: si la empresa necesita los dos, crea un evento para cada uno.'}
+            </p>
+          </>
+        ) : (
+        <>
         <div className="space-y-1.5">
           <Label>Aeropuerto *</Label>
           <select
@@ -235,6 +378,8 @@ export default function EventoCorporativoForm({
             ? 'Este link ya tiene cupos: para otro aeropuerto o sentido crea un evento nuevo.'
             : 'Cada combinación de aeropuerto y sentido es un link aparte, para que no se mezclen los servicios.'}
         </p>
+        </>
+        )}
 
         <div className="space-y-1.5 sm:col-span-2">
           <Label>Link para compartir</Label>
@@ -245,7 +390,7 @@ export default function EventoCorporativoForm({
             <input
               value={value.codigo}
               onChange={(e) => set('codigo', slug(e.target.value))}
-              placeholder="lovelytics-jmc-bajada"
+              placeholder={porPuntos ? 'empresa-fiesta-ida' : 'lovelytics-jmc-bajada'}
               className="h-9 flex-1 min-w-0 px-2 text-sm outline-none bg-transparent"
               aria-label="Nombre del link"
             />
@@ -261,14 +406,18 @@ export default function EventoCorporativoForm({
           <Label>Título del link</Label>
           <Input value={value.titulo} onChange={(e) => set('titulo', e.target.value)} />
         </div>
-        <div className="space-y-1.5">
-          <Label>Origen</Label>
-          <Input value={value.origen} onChange={(e) => set('origen', e.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label>Destino</Label>
-          <Input value={value.destino} onChange={(e) => set('destino', e.target.value)} />
-        </div>
+        {!porPuntos && (
+          <>
+            <div className="space-y-1.5">
+              <Label>Origen</Label>
+              <Input value={value.origen} onChange={(e) => set('origen', e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Destino</Label>
+              <Input value={value.destino} onChange={(e) => set('destino', e.target.value)} />
+            </div>
+          </>
+        )}
         <div className="space-y-1.5">
           <Label>Costo por persona por defecto (COP)</Label>
           <Input
@@ -278,17 +427,19 @@ export default function EventoCorporativoForm({
             value={value.precioPorPersona}
             onChange={(e) => set('precioPorPersona', Number(e.target.value))}
           />
-          <p className="text-xs text-neutral-500">Se usa en las horas sin precio propio. Se factura a la empresa; el funcionario no lo ve.</p>
+          <p className="text-xs text-neutral-500">
+            Se usa en las {porPuntos ? 'salidas' : 'horas'} sin precio propio. Se factura a la empresa; el funcionario no lo ve.
+          </p>
         </div>
         <div className="space-y-1.5">
           <Label>Servicio de las reservas</Label>
           <select value={value.servicioId} onChange={(e) => set('servicioId', e.target.value)} className={selectCls}>
-            <option value="">Automático (traslado de aeropuerto)</option>
+            <option value="">{porPuntos ? 'Automático (traslado)' : 'Automático (traslado de aeropuerto)'}</option>
             {servicios.map((s) => (
               <option key={s.id} value={s.id}>{getLocalizedText(s.nombre as any, 'ES')}</option>
             ))}
           </select>
-          <p className="text-xs text-neutral-500">Cada hora crea una reserva con este servicio en Reservas.</p>
+          <p className="text-xs text-neutral-500">Cada {porPuntos ? 'punto' : 'hora'} crea una reserva con este servicio en Reservas.</p>
         </div>
         <div className="space-y-1.5">
           <Label>Contacto en la empresa</Label>
@@ -304,7 +455,11 @@ export default function EventoCorporativoForm({
             rows={3}
             value={value.descripcion}
             onChange={(e) => set('descripcion', e.target.value)}
-            placeholder="Ej. Punto de encuentro: salida nacional, puerta 3. Busca el letrero con el logo de la empresa."
+            placeholder={
+              porPuntos
+                ? 'Ej. Fiesta de fin de año. Llega 10 minutos antes a tu punto; busca la van con el letrero de la empresa.'
+                : 'Ej. Punto de encuentro: salida nacional, puerta 3. Busca el letrero con el logo de la empresa.'
+            }
           />
         </div>
         <div className="flex items-center justify-between rounded-md border border-neutral-200 px-3 py-2 sm:col-span-2">
@@ -352,6 +507,7 @@ export default function EventoCorporativoForm({
         </div>
         <p className="text-xs text-neutral-500">
           Vacío = sin límite de fechas. El funcionario solo ve los días marcados, desde hoy en adelante.
+          {porPuntos && ' Para un evento de un solo día pon la misma fecha en Desde y Hasta: el link abre directo en ese día.'}
         </p>
       </div>
 
@@ -359,14 +515,59 @@ export default function EventoCorporativoForm({
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-neutral-900">Horario diario ({value.horarios.length} horas)</h3>
-            <p className="text-xs text-neutral-500">Estas horas se repiten todos los días disponibles. Cada hora = un carro.</p>
+            {porPuntos ? (
+              <>
+                <h3 className="text-sm font-semibold text-neutral-900">Puntos de recogida ({value.horarios.length})</h3>
+                <p className="text-xs text-neutral-500">
+                  El funcionario escoge su punto y reserva su puesto. Cada fila = un carro (si un punto necesita dos, ponle dos horas o más puestos).
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="text-sm font-semibold text-neutral-900">Horario diario ({value.horarios.length} horas)</h3>
+                <p className="text-xs text-neutral-500">Estas horas se repiten todos los días disponibles. Cada hora = un carro.</p>
+              </>
+            )}
           </div>
-          <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={agregarHorario}>
-            <Plus size={14} /> Agregar hora
+          <Button type="button" variant="outline" size="sm" className="gap-1.5 shrink-0" onClick={agregarHorario}>
+            <Plus size={14} /> {porPuntos ? 'Agregar punto' : 'Agregar hora'}
           </Button>
         </div>
 
+        {porPuntos ? (
+          <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 p-3">
+            <p className="text-xs font-medium text-neutral-600 mb-2">Agregar varios puntos a la vez</p>
+            <div className="grid gap-2 sm:grid-cols-[1fr_120px_90px_auto] items-end">
+              <div className="space-y-1">
+                <Label className="text-xs">Puntos (uno por línea)</Label>
+                <Textarea
+                  rows={4}
+                  value={genPuntos.lugares}
+                  onChange={(e) => setGenPuntos({ ...genPuntos, lugares: e.target.value })}
+                  className="text-sm"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Hora de salida</Label>
+                <Input type="time" value={genPuntos.hora} onChange={(e) => setGenPuntos({ ...genPuntos, hora: e.target.value })} className="h-9" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Puestos</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={genPuntos.capacidad}
+                  onChange={(e) => setGenPuntos({ ...genPuntos, capacidad: Number(e.target.value) })}
+                  className="h-9"
+                />
+              </div>
+              <Button type="button" variant="secondary" size="sm" className="h-9 gap-1.5" onClick={aplicarGeneradorPuntos}>
+                <Wand2 size={14} /> Agregar
+              </Button>
+            </div>
+          </div>
+        ) : (
         <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 p-3">
           <p className="text-xs font-medium text-neutral-600 mb-2">Generar horas automáticamente</p>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
@@ -391,13 +592,28 @@ export default function EventoCorporativoForm({
             </Button>
           </div>
         </div>
+        )}
 
-        <div className="hidden sm:grid grid-cols-[120px_80px_130px_1fr_auto_auto] gap-2 px-2 text-[11px] font-medium text-neutral-500">
+        <div className={`hidden sm:grid ${cols} gap-2 px-2 text-[11px] font-medium text-neutral-500`}>
+          {porPuntos && <span>Punto de recogida</span>}
           <span>Hora</span><span>Puestos</span><span>$ por persona</span><span>Vehículo</span><span>Visible</span><span />
         </div>
+        <datalist id="puntos-recogida-sugeridos">
+          {PUNTOS_SUGERIDOS.map((p) => <option key={p} value={p} />)}
+        </datalist>
         <div className="space-y-2">
           {value.horarios.map((h, i) => (
-            <div key={h.id ?? `nuevo-${i}`} className="grid grid-cols-2 sm:grid-cols-[120px_80px_130px_1fr_auto_auto] gap-2 items-center rounded-md border border-neutral-200 p-2">
+            <div key={h.id ?? `nuevo-${i}`} className={`grid grid-cols-2 ${cols} gap-2 items-center rounded-md border border-neutral-200 p-2`}>
+              {porPuntos && (
+                <Input
+                  value={h.lugar}
+                  onChange={(e) => setHorario(i, { lugar: e.target.value })}
+                  list="puntos-recogida-sugeridos"
+                  placeholder="Ej. Estación Sabaneta"
+                  className="h-9 col-span-2 sm:col-span-1"
+                  aria-label="Punto de recogida"
+                />
+              )}
               <Input type="time" value={h.hora} onChange={(e) => setHorario(i, { hora: e.target.value })} className="h-9" aria-label="Hora" />
               <Input
                 type="number"
@@ -428,7 +644,7 @@ export default function EventoCorporativoForm({
                 variant="ghost"
                 size="sm"
                 className="h-9 w-9 p-0 justify-self-end text-neutral-400 hover:text-red-600"
-                title="Quitar hora"
+                title={porPuntos ? 'Quitar punto' : 'Quitar hora'}
                 onClick={() => set('horarios', value.horarios.filter((_, j) => j !== i))}
               >
                 <Trash2 size={14} />
