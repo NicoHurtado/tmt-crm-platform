@@ -453,8 +453,9 @@ export async function POST(request: NextRequest) {
             precioEstimado: precioTotal,
         });
 
-        // Reintento del agente (la web tardó y n8n repitió la llamada): la misma reserva, creada hace
-        // menos de 10 minutos, se devuelve en vez de duplicarla. Una corrección llega con reemplazaCodigo.
+        // El agente repitió la llamada (la web tardó, o volvió a crear lo que ya había creado): la misma
+        // reserva, creada en las últimas 24 horas, se devuelve en vez de duplicarla y cobrarla dos veces.
+        // Una corrección llega con reemplazaCodigo.
         if (!body.reemplazaCodigo) {
             const previa = await prisma.reserva.findFirst({
                 where: {
@@ -467,7 +468,7 @@ export async function POST(request: NextRequest) {
                     numeroPasajeros,
                     precioTotal,
                     estado: formaPago === 'EFECTIVO' ? EstadoReserva.CONFIRMED_UNASSIGNED : EstadoReserva.PENDING_PAYMENT,
-                    createdAt: { gte: new Date(Date.now() - 10 * 60_000) },
+                    createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) },
                 },
                 select: { codigo: true, datos: true },
             });
