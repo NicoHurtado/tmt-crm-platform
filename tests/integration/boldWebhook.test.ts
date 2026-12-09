@@ -126,6 +126,17 @@ describe('POST /api/bold/webhook', () => {
         vi.resetModules();
     });
 
+    it('anticipo del 30 % de un paquete (PED…-A30): confirma todas las reservas y anota el saldo de cada una', async () => {
+        const r = (id: string, precioTotal: number, comisionBold: number) => ({ ...mockReserva, id, codigo: id, origen: 'whatsapp_bot', precioTotal, comisionBold, datos: {}, notas: null });
+        mockPrismaMethods.pedido.findUnique.mockResolvedValue({ id: 'ped-1', codigo: 'PEDAB123', estadoPago: 'PENDIENTE', idioma: 'ES', reservas: [r('r1', 148_400, 8_400), r('r2', 530_000, 30_000)] });
+        const res = await POST(buildRequest(eventoBold('PEDAB123-A30', 'SALE_APPROVED', { total: 203_520 })) as any);
+        expect(res.status).toBe(200);
+        expect(mockPrismaMethods.pedido.findUnique.mock.calls[0][0].where).toEqual({ codigo: 'PEDAB123' });
+        expect(mockPrismaMethods.reserva.updateMany.mock.calls[0][0].data).toMatchObject({ estado: 'CONFIRMED_UNASSIGNED', estadoPago: 'APROBADO' });
+        const pagos = mockPrismaMethods.reserva.update.mock.calls.map((c: any) => c[0]).filter((c: any) => c.data.datos).map((c: any) => [c.where.id, c.data.datos.pago.montoPagado, c.data.datos.pago.saldoPorCobrar]);
+        expect(pagos).toEqual([['r1', 44_520, 98_000], ['r2', 159_000, 350_000]]);
+    });
+
     // ── Verificación de firma ──────────────────────────────────────────────────
 
     it('acepta la firma real de Bold y procesa el evento', async () => {

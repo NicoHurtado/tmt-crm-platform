@@ -1,10 +1,11 @@
 import { prisma } from '@/lib/prisma';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { generateBoldHash, boldConfig } from '@/lib/bold';
 import { getConfiguracion } from '@/types/servicio-config';
 import { validateDynamicFieldsSafe } from '@/types/dynamic-fields';
 import { getDatos } from '@/types/reserva-datos';
-import { ConfirmarReservaClient, type DetalleCotizacion } from './ConfirmarReservaClient';
+import { ConfirmarReservaClient, type DetalleCotizacion, type ServicioGrupo } from './ConfirmarReservaClient';
+import { totalesGrupo } from '@/lib/pago-grupo';
 import { calcularAnticipo, orderIdAnticipo } from '@/lib/anticipo';
 import type { Metadata } from 'next';
 
@@ -46,13 +47,125 @@ function adicionalesElegidos(configuracion: unknown, datos: Record<string, unkno
     return out;
 }
 
+/** Detalle legible de una reserva (formulario ya lleno). */
+function detalleDe(reserva: any, en: boolean): DetalleCotizacion {
+    const datos = getDatos(reserva.datos) as Record<string, unknown>;
+    const aeropuerto = (reserva.aeropuertoNombre ?? datos.aeropuertoNombre) as string | undefined;
+    const municipioTexto = reserva.otroMunicipio
+        || (reserva.municipio && reserva.municipio !== 'OTRO' ? NOMBRE_MUNICIPIO[reserva.municipio] : null);
+    return {
+        aeropuertoTipo: (datos.aeropuertoTipo as 'DESDE' | 'HACIA' | undefined) ?? null,
+        aeropuerto: aeropuerto ? NOMBRE_AEROPUERTO[aeropuerto] ?? aeropuerto : null,
+        numeroVuelo: (datos.numeroVuelo as string | undefined) ?? null,
+        lugarRecogida: (datos.lugarRecogida as string | undefined) ?? null,
+        trasladoDestino: (datos.trasladoDestino as string | undefined) ?? null,
+        municipio: municipioTexto,
+        cantidadHoras: datos.cantidadHoras != null ? Number(datos.cantidadHoras) : null,
+        adicionales: adicionalesElegidos(reserva.servicio?.configuracion, datos, en),
+        notas: reserva.notas,
+        email: reserva.emailCliente,
+        whatsapp: reserva.whatsappCliente,
+        precioBase: Number(reserva.precioBase),
+        precioAdicionales: Number(reserva.precioAdicionales),
+        recargoNocturno: Number(reserva.recargoNocturno),
+        tarifaMunicipio: Number(reserva.tarifaMunicipio),
+        comisionBold: Number(reserva.comisionBold ?? 0),
+        vigencia: `${new Date().getFullYear()}-12-31`,
+    };
+}
+
+/** Varios servicios del agente de WhatsApp con un solo pago (PED…): total o 30 % de anticipo. */
+async function PaginaGrupo({ codigo }: { codigo: string }) {
+    const pedido = await prisma.pedido.findUnique({
+        where: { codigo },
+        include: {
+            reservas: { include: { servicio: true, vehiculo: true }, orderBy: [{ fecha: 'asc' }, { hora: 'asc' }] },
+        },
+    });
+    // Los pedidos del carrito web y del backoffice tienen su propia página (/tracking).
+    if (!pedido || pedido.reservas.length === 0) notFound();
+    if (pedido.reservas.some((r) => r.origen !== 'whatsapp_bot')) redirect(`/tracking/${codigo}`);
+
+    const idioma = (pedido.idioma as 'ES' | 'EN') ?? 'ES';
+    const en = idioma === 'EN';
+    const t = totalesGrupo(pedido.reservas);
+    const nombreDe = (r: any) => (r.servicio?.nombre as { es: string; en: string } | null)?.[en ? 'en' : 'es'] ?? '';
+    // Solo se cobra si TODAS siguen pendientes; si el equipo canceló o cambió alguna, el total ya no sirve.
+    const pendiente = pedido.estadoPago === 'PENDIENTE' && pedido.reservas.every((r) => r.estado === 'PENDING_PAYMENT');
+    const estado = pendiente
+        ? 'PENDING_PAYMENT'
+        : pedido.estadoPago === 'APROBADO' ? 'CONFIRMED_UNASSIGNED'
+            : pedido.reservas.every((r) => r.estado === 'CANCELLED') ? 'CANCELLED' : 'PAYMENT_FAILED';
+
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.medellintransportes.com';
+    const publicKey = boldConfig.publicKey || boldConfig.publicKeyClient;
+    const cobro = (orderId: string, amount: number) => ({
+        publicKey: publicKey!,
+        orderId,
+        amount,
+        currency: 'COP',
+        integrity: generateBoldHash(orderId, amount, 'COP'),
+        redirectionUrl: `${appUrl}/payment/result`,
+    });
+    const cobrar = pendiente && !!publicKey;
+    const primera = pedido.reservas[0];
+    const servicios: ServicioGrupo[] = pedido.reservas.map((r) => ({
+        codigo: r.codigo,
+        servicio: nombreDe(r),
+        fecha: r.fecha.toISOString().split('T')[0],
+        hora: r.hora,
+        numeroPasajeros: r.numeroPasajeros,
+        vehiculo: r.vehiculo?.nombre ?? null,
+        valor: Math.round(Number(r.precioTotal)) - Math.round(Number(r.comisionBold ?? 0)),
+        detalle: detalleDe(r, en),
+    }));
+
+    return (
+        <ConfirmarReservaClient
+            reserva={{
+                codigo: pedido.codigo,
+                nombreCliente: pedido.nombreCliente,
+                servicio: en ? `${servicios.length} services` : `${servicios.length} servicios`,
+                fecha: servicios[0].fecha,
+                hora: servicios[0].hora,
+                numeroPasajeros: primera.numeroPasajeros,
+                precioConTarjeta: t.precioTotal,
+                precioEfectivo: t.subtotal,
+                estado,
+                idioma,
+                vehiculo: null,
+                soloPagoTarjeta: true,
+            }}
+            boldData={cobrar ? cobro(pedido.codigo, t.precioTotal) : null}
+            detalle={{
+                ...servicios[0].detalle,
+                precioBase: t.subtotal,
+                precioAdicionales: 0,
+                recargoNocturno: 0,
+                tarifaMunicipio: 0,
+                comisionBold: t.comisionBold,
+            }}
+            anticipo={cobrar && t.anticipoCobro > 0
+                ? { boldData: cobro(orderIdAnticipo(pedido.codigo), t.anticipoCobro), anticipoCobro: t.anticipoCobro, saldo: t.saldo }
+                : null}
+            servicios={servicios}
+        />
+    );
+}
+
 export default async function ConfirmarReservaPage({ params }: Props) {
     const reserva = await prisma.reserva.findUnique({
         where: { codigo: params.codigo },
-        include: { servicio: true, vehiculo: true, aliado: { select: { soloPagoTarjeta: true, soloPagoEfectivo: true } } },
+        include: { servicio: true, vehiculo: true, pedido: { select: { codigo: true } }, aliado: { select: { soloPagoTarjeta: true, soloPagoEfectivo: true } } },
     });
 
-    if (!reserva) notFound();
+    if (!reserva) {
+        if (params.codigo.startsWith('PED')) return <PaginaGrupo codigo={params.codigo} />;
+        notFound();
+    }
+
+    // Servicio de un paquete: se paga con el paquete (el correo de cada reserva trae este enlace).
+    if (reserva.pedido && reserva.origen === 'whatsapp_bot') redirect(`/reservas/confirmar/${reserva.pedido.codigo}`);
 
     const idioma = (reserva.idioma as 'ES' | 'EN') ?? 'ES';
     const en = idioma === 'EN';
@@ -123,30 +236,7 @@ export default async function ConfirmarReservaPage({ params }: Props) {
           }
         : null;
 
-    const datos = getDatos(reserva.datos) as Record<string, unknown>;
-    const aeropuerto = (reserva.aeropuertoNombre ?? datos.aeropuertoNombre) as string | undefined;
-    const municipioTexto = reserva.otroMunicipio
-        || (reserva.municipio && reserva.municipio !== 'OTRO' ? NOMBRE_MUNICIPIO[reserva.municipio] : null);
-
-    const detalle: DetalleCotizacion = {
-        aeropuertoTipo: (datos.aeropuertoTipo as 'DESDE' | 'HACIA' | undefined) ?? null,
-        aeropuerto: aeropuerto ? NOMBRE_AEROPUERTO[aeropuerto] ?? aeropuerto : null,
-        numeroVuelo: (datos.numeroVuelo as string | undefined) ?? null,
-        lugarRecogida: (datos.lugarRecogida as string | undefined) ?? null,
-        trasladoDestino: (datos.trasladoDestino as string | undefined) ?? null,
-        municipio: municipioTexto,
-        cantidadHoras: datos.cantidadHoras != null ? Number(datos.cantidadHoras) : null,
-        adicionales: adicionalesElegidos(reserva.servicio?.configuracion, datos, en),
-        notas: reserva.notas,
-        email: reserva.emailCliente,
-        whatsapp: reserva.whatsappCliente,
-        precioBase: Number(reserva.precioBase),
-        precioAdicionales: Number(reserva.precioAdicionales),
-        recargoNocturno: Number(reserva.recargoNocturno),
-        tarifaMunicipio: Number(reserva.tarifaMunicipio),
-        comisionBold: Number(reserva.comisionBold ?? 0),
-        vigencia: `${new Date().getFullYear()}-12-31`,
-    };
+    const detalle = detalleDe(reserva, en);
 
     return (
         <ConfirmarReservaClient

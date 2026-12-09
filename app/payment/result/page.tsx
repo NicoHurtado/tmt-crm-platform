@@ -142,6 +142,8 @@ function PaymentResultContent() {
         );
     }
 
+    // El anticipo del 30 % se cobra con orderId `{codigo}-A30` (lib/anticipo.ts); el seguimiento usa el código.
+    const codigoReserva = orderId?.replace(/-A30$/, '') ?? null;
     const isApproved = paymentStatus === 'approved';
     const isPending = paymentStatus === 'pending';
     const isRejected = paymentStatus === 'rejected' || paymentStatus === 'failed';
@@ -254,7 +256,7 @@ function PaymentResultContent() {
                     {orderId && (
                         <div className="bg-gray-50 rounded-lg p-4 mb-8">
                             <p className="text-sm text-gray-600">Código de Reserva</p>
-                            <p className="text-2xl font-bold text-gray-900">{orderId}</p>
+                            <p className="text-2xl font-bold text-gray-900">{codigoReserva}</p>
                         </div>
                     )}
 
@@ -291,7 +293,7 @@ function PaymentResultContent() {
                     <div className="space-y-3">
                         {orderId && (
                             <Link
-                                href={`/tracking/${orderId}`}
+                                href={`/tracking/${codigoReserva}`}
                                 className="block w-full py-3 px-6 bg-yellow-500 text-black rounded-lg font-semibold hover:bg-yellow-600 transition-colors"
                             >
                                 Ver Estado de Mi Reserva
@@ -300,7 +302,7 @@ function PaymentResultContent() {
 
                         {isRejected && orderId && (
                             <Link
-                                href={`/tracking/${orderId}`}
+                                href={`/tracking/${codigoReserva}`}
                                 className="block w-full py-3 px-6 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition-colors"
                             >
                                 Intentar Pagar Nuevamente

@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('@/lib/prisma', () => ({
     prisma: {
         servicio: { findFirst: vi.fn() },
-        reserva: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+        reserva: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
         municipioConfig: { findMany: vi.fn() },
         aliado: { findMany: vi.fn() },
         servicioAliado: { findUnique: vi.fn() },
@@ -138,6 +138,7 @@ describe('POST /api/n8n/reservas/crear', () => {
         prisma = prismaMod.prisma;
         prisma.servicio.findFirst.mockResolvedValue(servicioTraslado);
         prisma.reserva.findUnique.mockResolvedValue(null);
+        prisma.reserva.findFirst.mockResolvedValue(null);
         prisma.reserva.create.mockImplementation(async ({ data }: any) => data);
         prisma.municipioConfig.findMany.mockResolvedValue([
             { id: 'mc-rionegro', nombreES: 'Rionegro', nombreEN: 'Rionegro', recargo: 40_000 },
@@ -155,6 +156,20 @@ describe('POST /api/n8n/reservas/crear', () => {
         const res = await POST(req({}, ''));
         vi.unstubAllEnvs();
         expect(res.status).toBe(401);
+    });
+
+    it('un reintento idéntico devuelve la reserva ya creada en vez de duplicarla', async () => {
+        const body = { ...cliente, servicioId: 'svc-traslado', fecha: FUTURA, hora: '07:00', numeroPasajeros: 2, formaPago: 'EFECTIVO' };
+        prisma.reserva.findFirst.mockResolvedValue({ codigo: 'YACREADA', datos: { formaPago: 'EFECTIVO', pago: { modalidad: 'EFECTIVO_DIA_SERVICIO' } } });
+        const data = await (await POST(req(body))).json();
+        expect(data).toMatchObject({ success: true, codigo: 'YACREADA', estadoReserva: 'CONFIRMADA' });
+        expect(prisma.reserva.create).not.toHaveBeenCalled();
+
+        // Otra forma de pago, o una corrección explícita, sí crea una reserva nueva.
+        await POST(req({ ...body, formaPago: 'BOLD' }));
+        expect(prisma.reserva.create).toHaveBeenCalledTimes(1);
+        await POST(req({ ...body, reemplazaCodigo: 'YACREADA' }));
+        expect(prisma.reserva.create).toHaveBeenCalledTimes(2);
     });
 
     it('devuelve 400 si faltan campos requeridos', async () => {

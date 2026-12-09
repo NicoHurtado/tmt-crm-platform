@@ -67,6 +67,15 @@ export async function POST(req: NextRequest) {
                 );
             }
 
+            // Servicio de un paquete del agente de WhatsApp: se paga completo con el pedido. Cobrarlo
+            // suelto dejaría el enlace del paquete abierto y el viajero podría pagar dos veces.
+            if (reserva.pedidoId && reserva.origen === 'whatsapp_bot') {
+                return NextResponse.json(
+                    { error: 'Este servicio se paga junto con su paquete, en el enlace que recibió por WhatsApp' },
+                    { status: 409 }
+                );
+            }
+
             orderId = reserva.codigo;
             // reserva.precioTotal already includes the Bold commission (added at creation
             // in /api/reservas POST). Re-adding it here was charging customers 6% twice

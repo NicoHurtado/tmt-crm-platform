@@ -54,6 +54,19 @@ export interface OpcionAnticipo {
     saldo: number;
 }
 
+/** Un servicio de un paquete que se paga con un solo cobro. */
+export interface ServicioGrupo {
+    codigo: string;
+    servicio: string;
+    fecha: string;
+    hora: string;
+    numeroPasajeros: number;
+    vehiculo: string | null;
+    /** Valor sin comisión de tarjeta. */
+    valor: number;
+    detalle: DetalleCotizacion;
+}
+
 interface BoldData {
     publicKey: string;
     orderId: string;
@@ -104,11 +117,13 @@ export function ConfirmarReservaClient({
     boldData,
     detalle,
     anticipo,
+    servicios,
 }: {
     reserva: ReservaData;
     boldData: BoldData | null;
     detalle?: DetalleCotizacion;
     anticipo?: OpcionAnticipo | null;
+    servicios?: ServicioGrupo[];
 }) {
     const [modalidad, setModalidad] = useState<'ANTICIPO' | 'TOTAL'>(anticipo ? 'ANTICIPO' : 'TOTAL');
     const [loading, setLoading] = useState(false);
@@ -150,7 +165,7 @@ export function ConfirmarReservaClient({
         name: isES ? 'Nombre' : 'Name',
         email: isES ? 'Correo' : 'Email',
         whatsapp: 'WhatsApp',
-        base: isES ? 'Valor del servicio' : 'Service price',
+        base: servicios ? (isES ? 'Valor de los servicios' : 'Services price') : (isES ? 'Valor del servicio' : 'Service price'),
         extrasPrice: isES ? 'Adicionales' : 'Extras',
         night: isES ? 'Recargo nocturno' : 'Night surcharge',
         zoneFee: isES ? 'Recargo de municipio' : 'Area surcharge',
@@ -268,34 +283,40 @@ export function ConfirmarReservaClient({
                     {d && <p className="text-sm text-gray-400 mt-2">{t.subtitle}</p>}
                 </div>
 
-                <Card className="bg-white">
+                {(servicios ?? [{ ...reserva, valor: null, detalle: d }]).map((s) => {
+                    const d = s.detalle;
+                    return (
+                <Card key={s.codigo} className="bg-white">
                     <CardHeader className="pb-3">
                         <CardTitle className="text-base text-gray-700 flex items-center justify-between gap-2">
                             <span>{d ? t.trip : reserva.nombreCliente}</span>
                             <Badge variant="outline" className="text-xs font-mono">
-                                {reserva.codigo}
+                                {s.codigo}
                             </Badge>
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-2 text-sm">
-                        <Row label={t.service} value={reserva.servicio} />
+                        <Row label={t.service} value={s.servicio} />
                         {d?.aeropuertoTipo && (
                             <Row label={t.type} value={d.aeropuertoTipo === 'DESDE' ? t.arrival : t.departure} />
                         )}
                         {d?.aeropuerto && <Row label={t.airport} value={d.aeropuerto} />}
                         {d?.numeroVuelo && <Row label={t.flight} value={d.numeroVuelo} />}
-                        <Row label={t.date} value={formatFecha(reserva.fecha, isES)} />
-                        <Row label={t.time} value={formatHora(reserva.hora, isES)} />
+                        <Row label={t.date} value={formatFecha(s.fecha, isES)} />
+                        <Row label={t.time} value={formatHora(s.hora, isES)} />
                         {d?.lugarRecogida && <Row label={t.pickup} value={d.lugarRecogida} />}
                         {d?.trasladoDestino && <Row label={t.destination} value={d.trasladoDestino} />}
                         {d?.municipio && <Row label={t.zone} value={d.municipio} />}
                         {d?.cantidadHoras ? <Row label={t.hours} value={d.cantidadHoras} /> : null}
-                        <Row label={t.passengers} value={reserva.numeroPasajeros} />
-                        {reserva.vehiculo && <Row label={t.vehicle} value={reserva.vehiculo} />}
+                        <Row label={t.passengers} value={s.numeroPasajeros} />
+                        {s.vehiculo && <Row label={t.vehicle} value={s.vehiculo} />}
                         {d && d.adicionales.length > 0 && <Row label={t.extras} value={d.adicionales.join(', ')} />}
                         {d?.notas && <Row label={t.notes} value={d.notas} />}
+                        {s.valor != null && <Row label={t.price} value={formatCOP(s.valor)} />}
                     </CardContent>
                 </Card>
+                    );
+                })}
 
                 {d && (
                     <Card className="bg-white">

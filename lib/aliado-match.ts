@@ -18,6 +18,14 @@ export type ResultadoAliado<T extends AliadoCandidato> =
 
 const PALABRAS_GENERICAS = new Set(['hotel', 'hoteles', 'hostel', 'hostal', 'airbnb', 'agencia', 'tmt', 'travel', 'the', 'de', 'la', 'el', 'los', 'las', 'sas']);
 
+/**
+ * Otras formas en que los huéspedes escriben el nombre de un aliado, por código. El parecido de
+ * letras no alcanza cuando el nombre es corto ("Housi" ↔ "HOUSY HOST").
+ */
+const VARIANTES: Record<string, string[]> = {
+    '697025': ['housy', 'housi', 'housy host', 'housi host', 'housyhost', 'housy host medellin'],
+};
+
 function sinTildes(s: string): string {
     return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
@@ -87,6 +95,11 @@ export function buscarAliado<T extends AliadoCandidato>(texto: string, aliados: 
     const limpio = String(texto ?? '').trim();
     const porCodigo = aliados.find((a) => a.codigo === limpio || (/^\d{4,}$/.test(a.codigo) && new RegExp(`\\b${a.codigo}\\b`).test(limpio)));
     if (porCodigo) return { estado: 'encontrado', aliado: porCodigo };
+
+    // Variante conocida del nombre, como palabra completa dentro de la frase.
+    const frase = ` ${sinTildes(limpio).split(/[^a-z0-9]+/).filter(Boolean).join(' ')} `;
+    const porVariante = aliados.filter((a) => VARIANTES[a.codigo]?.some((v) => frase.includes(` ${v} `)));
+    if (porVariante.length === 1) return { estado: 'encontrado', aliado: porVariante[0] };
 
     const puntuados = aliados
         .map((a) => ({ a, p: puntajeAliado(limpio, a.nombre) }))

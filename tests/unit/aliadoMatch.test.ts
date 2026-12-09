@@ -22,6 +22,13 @@ describe('buscarAliado', () => {
         expect(buscarAliado('vengo de parte de amoblados velasques', ALIADOS)).toMatchObject({ estado: 'encontrado', aliado: { id: 'a1' } });
     });
 
+    it('reconoce las variantes de Housy Host, solas o dentro de una frase', () => {
+        for (const t of ['Housi', 'housi host', 'Housy Host Medellín', 'estoy en un apartamento de Housy', 'me hospedo con Housy Host (código 697025)']) {
+            expect(buscarAliado(t, ALIADOS)).toMatchObject({ estado: 'encontrado', aliado: { id: 'a2' } });
+        }
+        expect(buscarAliado('The House Oasis', ALIADOS).estado).toBe('no_encontrado');
+    });
+
     it('acepta una parte distintiva del nombre y omite "hotel"', () => {
         expect(buscarAliado('Housy', ALIADOS)).toMatchObject({ estado: 'encontrado', aliado: { id: 'a2' } });
         expect(buscarAliado('Kuuna', ALIADOS)).toMatchObject({ estado: 'encontrado', aliado: { id: 'a3' } });

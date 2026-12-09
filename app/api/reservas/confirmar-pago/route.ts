@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { consultarTransaccionBold } from '@/lib/bold';
 import { parseOrderId, cambiosPorAnticipo, datosPagoTotal } from '@/lib/anticipo';
+import { constanciaPagoGrupo } from '@/lib/pago-grupo';
 
 // Force dynamic rendering to prevent build-time execution
 export const dynamic = 'force-dynamic';
@@ -197,9 +198,11 @@ async function handleReservaPayment(orderId: string) {
  * Handle payment confirmation for a Pedido (multi-service order)
  */
 async function handlePedidoPayment(orderId: string) {
+    // El anticipo del 30 % del paquete llega como `PED…-A30` (ver lib/pago-grupo.ts).
+    const { codigo: codigoPedido, esAnticipo } = parseOrderId(orderId);
     // Buscar el pedido
     const pedido = await prisma.pedido.findUnique({
-        where: { codigo: orderId },
+        where: { codigo: codigoPedido },
         include: {
             reservas: {
                 include: {
@@ -255,6 +258,10 @@ async function handlePedidoPayment(orderId: string) {
                 estadoPago: 'APROBADO',
             }
         });
+
+        for (const c of constanciaPagoGrupo(pedido.reservas as any, esAnticipo)) {
+            await tx.reserva.update({ where: { id: c.id }, data: c.data as any });
+        }
     });
 
     console.log(`✅ [Confirmar Pago] Pedido ${orderId} y ${pedido.reservas.length} reservas actualizadas a PAGADO`);

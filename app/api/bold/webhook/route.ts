@@ -7,6 +7,7 @@ import {
 } from '@/lib/bold';
 import { sendPagoAprobadoEmail, sendCambioEstadoEmail } from '@/lib/email-service';
 import { parseOrderId, cambiosPorAnticipo, datosPagoTotal } from '@/lib/anticipo';
+import { constanciaPagoGrupo } from '@/lib/pago-grupo';
 
 // Force dynamic rendering to prevent build-time execution
 export const dynamic = 'force-dynamic';
@@ -56,9 +57,10 @@ export async function POST(req: NextRequest) {
         const isPedido = order_id.startsWith('PED');
 
         if (isPedido) {
-            // MANEJO DE PEDIDO
+            // MANEJO DE PEDIDO (el anticipo del 30 % del paquete llega como `PED…-A30`)
+            const { codigo: codigoPedido, esAnticipo: esAnticipoPedido } = parseOrderId(order_id);
             const pedido = await prisma.pedido.findUnique({
-                where: { codigo: order_id },
+                where: { codigo: codigoPedido },
                 include: {
                     reservas: {
                         include: {
@@ -130,6 +132,13 @@ export async function POST(req: NextRequest) {
                         ...(transaction_id && { pagoId: transaction_id }),
                     },
                 });
+            }
+
+            // Parte del pago y saldo de cada servicio (antes de los correos, que ya los muestran).
+            if (payment_status === 'approved') {
+                for (const c of constanciaPagoGrupo(pedido.reservas as any, esAnticipoPedido)) {
+                    await prisma.reserva.update({ where: { id: c.id }, data: c.data as any });
+                }
             }
 
             // Enviar emails si el pago fue aprobado

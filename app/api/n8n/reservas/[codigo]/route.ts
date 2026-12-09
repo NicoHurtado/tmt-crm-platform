@@ -48,6 +48,8 @@ function formatReserva(r: any) {
             telefono: r.conductor.telefono,
             placa: r.conductor.placa,
         } : null,
+        // Pago único de varios servicios (PED…): n8n confirma todo el grupo en un solo mensaje.
+        pedido: r.pedido ? { codigo: r.pedido.codigo, estadoPago: r.pedido.estadoPago } : null,
         // Modalidad y monto del pago (anticipo 30 % o total), si ya se pagó. Ver lib/anticipo.ts.
         pago: (getDatos(r.datos) as any).pago ?? null,
         origen: r.origen,
@@ -90,7 +92,7 @@ export async function GET(
     try {
         const reserva = await prisma.reserva.findUnique({
             where: { codigo: params.codigo },
-            include: { servicio: true, vehiculo: true, conductor: true, aliado: true, asistentes: true },
+            include: { servicio: true, vehiculo: true, conductor: true, aliado: true, asistentes: true, pedido: { select: { codigo: true, estadoPago: true } } },
         });
 
         if (!reserva) {

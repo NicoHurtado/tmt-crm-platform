@@ -42,7 +42,7 @@ const mockPedido = {
 
 const txMethods = {
     pedido: { update: vi.fn().mockResolvedValue({}) },
-    reserva: { updateMany: vi.fn().mockResolvedValue({ count: 2 }) },
+    reserva: { updateMany: vi.fn().mockResolvedValue({ count: 2 }), update: vi.fn().mockResolvedValue({}) },
 };
 
 const mockPrismaMethods = {
@@ -71,7 +71,8 @@ vi.mock('@/lib/google-calendar-service', () => ({
     createOrUpdateTourCompartidoEvent: vi.fn().mockResolvedValue('cal-event-tour'),
 }));
 
-vi.mock('@/lib/bold', () => ({
+vi.mock('@/lib/bold', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/bold')>()),
     consultarTransaccionBold: vi.fn(),
 }));
 
@@ -181,6 +182,16 @@ describe('POST /api/reservas/confirmar-pago', () => {
         const res = await POST(buildRequest({ orderId: 'RES-TEST-001' }) as any);
         expect(res.status).toBe(200);
         expect(consultarTransaccionBold).not.toHaveBeenCalled();
+    });
+
+    it('anticipo de un paquete de WhatsApp (PED…-A30): ubica el pedido y anota el saldo de cada reserva', async () => {
+        const r = (id: string, precioTotal: number, comisionBold: number) => ({ ...mockReserva, id, codigo: id, origen: 'whatsapp_bot', precioTotal, comisionBold, datos: {}, notas: null });
+        mockPrismaMethods.pedido.findUnique.mockResolvedValue({ ...mockPedido, codigo: 'PEDAB123', reservas: [r('r1', 148_400, 8_400), r('r2', 530_000, 30_000)] });
+        const res = await POST(buildRequest({ orderId: 'PEDAB123-A30' }) as any);
+        expect(res.status).toBe(200);
+        expect(mockPrismaMethods.pedido.findUnique.mock.calls[0][0].where).toEqual({ codigo: 'PEDAB123' });
+        const pagos = txMethods.reserva.update.mock.calls.map((c: any) => [c[0].where.id, c[0].data.datos.pago.montoPagado, c[0].data.datos.pago.saldoPorCobrar]);
+        expect(pagos).toEqual([['r1', 44_520, 98_000], ['r2', 159_000, 350_000]]);
     });
 
     // ── Reserva individual ─────────────────────────────────────────────────────

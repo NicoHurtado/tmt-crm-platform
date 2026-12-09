@@ -435,6 +435,49 @@ export async function POST(request: NextRequest) {
         else if (formaPago === 'TRANSFERENCIA') datos.pago = { modalidad: 'TRANSFERENCIA_POR_VERIFICAR', montoEsperado: subtotal, montoPagado: null, saldoPorCobrar: 0 };
         if (formaPago === 'EFECTIVO') datos.pago = { modalidad: 'EFECTIVO_DIA_SERVICIO', montoPagado: 0, saldoPorCobrar: subtotal };
 
+        const responder = (codigo: string) => NextResponse.json({
+            success: true,
+            status: 'ok',
+            codigo,
+            formaPago,
+            estadoReserva: formaPago === 'EFECTIVO' ? 'CONFIRMADA' : 'PENDIENTE_DE_PAGO',
+            url: `${appUrl()}/reservas/confirmar/${codigo}`,
+            ...valores,
+            // Transferencia: lo que el viajero debe transferir (30 % o total) y lo que queda al llegar.
+            ...(formaPago === 'TRANSFERENCIA' ? {
+                anticipo: conAnticipoTransferencia,
+                montoATransferir: conAnticipoTransferencia ? anticipo.anticipoBase : subtotal,
+                saldoTrasTransferencia: conAnticipoTransferencia ? anticipo.saldo : 0,
+            } : {}),
+            // Compatibilidad con el bot anterior
+            precioEstimado: precioTotal,
+        });
+
+        // Reintento del agente (la web tardó y n8n repitió la llamada): la misma reserva, creada hace
+        // menos de 10 minutos, se devuelve en vez de duplicarla. Una corrección llega con reemplazaCodigo.
+        if (!body.reemplazaCodigo) {
+            const previa = await prisma.reserva.findFirst({
+                where: {
+                    origen: 'whatsapp_bot',
+                    whatsappCliente: String(whatsappCliente).trim(),
+                    emailCliente,
+                    servicioId: servicio.id,
+                    fecha: fechaDate,
+                    hora,
+                    numeroPasajeros,
+                    precioTotal,
+                    estado: formaPago === 'EFECTIVO' ? EstadoReserva.CONFIRMED_UNASSIGNED : EstadoReserva.PENDING_PAYMENT,
+                    createdAt: { gte: new Date(Date.now() - 10 * 60_000) },
+                },
+                select: { codigo: true, datos: true },
+            });
+            const d = (previa?.datos ?? {}) as { formaPago?: string; aeropuertoTipo?: string; pago?: { modalidad?: string } };
+            const mismaModalidad = d.pago?.modalidad === (datos.pago as { modalidad?: string } | undefined)?.modalidad;
+            if (previa && d.formaPago === formaPago && mismaModalidad && (d.aeropuertoTipo ?? null) === (datos.aeropuertoTipo ?? null)) {
+                return responder(previa.codigo);
+            }
+        }
+
         const codigo = await generateUniqueCodigo();
 
         const reservaCreada = await prisma.reserva.create({
@@ -503,23 +546,7 @@ export async function POST(request: NextRequest) {
             console.error('[n8n crear reserva] Error enviando correo:', emailError);
         }
 
-        return NextResponse.json({
-            success: true,
-            status: 'ok',
-            codigo,
-            formaPago,
-            estadoReserva: formaPago === 'EFECTIVO' ? 'CONFIRMADA' : 'PENDIENTE_DE_PAGO',
-            url: `${appUrl()}/reservas/confirmar/${codigo}`,
-            ...valores,
-            // Transferencia: lo que el viajero debe transferir (30 % o total) y lo que queda al llegar.
-            ...(formaPago === 'TRANSFERENCIA' ? {
-                anticipo: conAnticipoTransferencia,
-                montoATransferir: conAnticipoTransferencia ? anticipo.anticipoBase : subtotal,
-                saldoTrasTransferencia: conAnticipoTransferencia ? anticipo.saldo : 0,
-            } : {}),
-            // Compatibilidad con el bot anterior
-            precioEstimado: precioTotal,
-        });
+        return responder(codigo);
     } catch (error) {
         console.error('[n8n crear reserva]', error);
         return NextResponse.json({ success: false, error: 'Error interno del servidor' }, { status: 500 });
