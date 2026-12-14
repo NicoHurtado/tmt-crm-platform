@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import NextLink from 'next/link'
-import { Plus, Trash2, Copy, Check, Settings, X, Search, Link, QrCode, ImageIcon, Pencil, Building2 } from 'lucide-react'
+import { Plus, Trash2, Copy, Check, Settings, X, Search, Link, QrCode, ImageIcon, Pencil, Building2, MessageCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -37,6 +37,7 @@ import {
 import ConfiguracionPrecios from '@/components/admin/ConfiguracionPrecios'
 import ImageUploader from '@/components/admin/ImageUploader'
 import AliadoQRModal from '@/components/admin/AliadoQRModal'
+import AliadoWhatsAppModal from '@/components/admin/AliadoWhatsAppModal'
 
 interface Aliado {
   id: string
@@ -92,6 +93,7 @@ export default function AliadosPage() {
   const [tipoTab, setTipoTab] = useState<TipoTab>('ALL')
   const [activoFilter, setActivoFilter] = useState<ActivoFilter>('ALL')
   const [qrAliado, setQrAliado] = useState<Aliado | null>(null)
+  const [whatsappAliado, setWhatsappAliado] = useState<Aliado | null>(null)
 
   const filtered = useMemo(() => {
     return aliados.filter((a) => {
@@ -339,7 +341,7 @@ export default function AliadosPage() {
       ) : (
         <>
         {/* Móvil: una tarjeta por aliado.
-            La tabla trae 8 columnas y la última son 7 iconos de 26px pegados —
+            La tabla trae 8 columnas y la última son 8 iconos de 26px pegados —
             imposible de acertar con el dedo. Aquí los datos van etiquetados y las
             acciones se reparten en una fila de botones de 44px, con "Editar" como
             acción principal y el resto como iconos con su etiqueta accesible. */}
@@ -449,6 +451,13 @@ export default function AliadosPage() {
                   <Settings size={16} />
                 </button>
                 <button
+                  onClick={() => setWhatsappAliado(aliado)}
+                  aria-label="Link de WhatsApp del aliado"
+                  className="w-11 h-11 flex-shrink-0 inline-flex items-center justify-center rounded-lg border border-neutral-200 text-green-600 active:bg-green-50"
+                >
+                  <MessageCircle size={16} />
+                </button>
+                <button
                   onClick={() => setQrAliado(aliado)}
                   aria-label="QR del perfil del aliado"
                   className="w-11 h-11 flex-shrink-0 inline-flex items-center justify-center rounded-lg border border-neutral-200 text-neutral-500 active:bg-neutral-100"
@@ -484,7 +493,7 @@ export default function AliadosPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-neutral-50 hover:bg-neutral-50">
-                {['Nombre', 'Tipo', 'Código', 'Email', 'Contacto', 'Reservas', 'Estado', 'Corporativo (cupos)', 'Editar', 'Precios', 'Link aliado', 'QR', 'Link público', 'Eliminar'].map((h) => (
+                {['Nombre', 'Tipo', 'Código', 'Email', 'Contacto', 'Reservas', 'Estado', 'Corporativo (cupos)', 'Editar', 'Precios', 'Link aliado', 'QR', 'Link público', 'Link WhatsApp', 'Eliminar'].map((h) => (
                   <TableHead
                     key={h}
                     className="text-xs font-semibold text-neutral-500 py-2.5 first:pl-5 last:pr-5 whitespace-nowrap"
@@ -585,6 +594,13 @@ export default function AliadosPage() {
                       onClick={() => copyLink(aliado.codigo)}
                       icon={copiedCodigo === `LINK-${aliado.codigo}` ? <Check size={13} className="text-green-600" /> : <Copy size={13} />}
                       label={copiedCodigo === `LINK-${aliado.codigo}` ? 'Copiado' : 'Copiar'}
+                    />
+                  </TableCell>
+                  <TableCell className="py-3">
+                    <AccionBtn
+                      onClick={() => setWhatsappAliado(aliado)}
+                      icon={<MessageCircle size={13} />}
+                      label="WhatsApp"
                     />
                   </TableCell>
                   <TableCell className="py-3 pr-5">
@@ -838,6 +854,13 @@ export default function AliadosPage() {
         open={!!qrAliado}
         onClose={() => setQrAliado(null)}
         aliado={qrAliado ? { nombre: qrAliado.nombre, codigo: qrAliado.codigo } : null}
+      />
+
+      {/* Link de WhatsApp con mensaje "soy huésped de <aliado>" */}
+      <AliadoWhatsAppModal
+        open={!!whatsappAliado}
+        onClose={() => setWhatsappAliado(null)}
+        aliado={whatsappAliado ? { nombre: whatsappAliado.nombre, codigo: whatsappAliado.codigo } : null}
       />
     </div>
   )
