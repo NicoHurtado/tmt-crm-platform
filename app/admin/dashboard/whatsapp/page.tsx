@@ -73,6 +73,7 @@ interface Kpis {
     ventasPagadas: number
     ventasConfirmadas?: number
     porCobrar?: number
+    saldoPrestados?: number
     sugeridosOperativos?: number
     conocimientoPorAprobar: number
 }
@@ -297,7 +298,7 @@ export default function WhatsAppPanelPage() {
                     ['Cotizaciones abiertas', kpis?.cotizacionesAbiertas, `${kpis?.cotizacionesHoy ?? 0} creadas hoy`],
                     ['Reservas confirmadas', kpis?.pagadas, kpis?.ventasConfirmadas == null
                         ? `${cop(kpis?.ventasPagadas)} recibidos por adelantado`
-                        : `${cop(kpis.ventasConfirmadas)} en total: ${cop(kpis.ventasPagadas)} recibidos por adelantado y ${cop(kpis.porCobrar)} por cobrar el día del servicio`],
+                        : `${cop(kpis.ventasConfirmadas)} en total: ${cop(kpis.ventasPagadas)} recibidos por adelantado, ${cop(kpis.saldoPrestados || 0)} de servicios ya prestados y ${cop(kpis.porCobrar)} por cobrar en los próximos`],
                 ].map(([titulo, valor, detalle]) => (
                     <div key={titulo as string} className={`rounded-xl border bg-white p-4 ${titulo === 'Requieren atención' && Number(valor) > 0 ? 'border-red-300' : 'border-gray-200'}`}>
                         <p className="text-xs font-medium text-gray-500">{titulo}</p>
