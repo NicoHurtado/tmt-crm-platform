@@ -18,6 +18,8 @@ const ACCIONES = new Set([
     'pausar',
     'nota',
     'ignorar',
+    'contacto',
+    'fallas',
     'conocimiento_estado',
     'conocimiento_agregar',
     'conocimiento_borrar',

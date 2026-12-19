@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // Cálculo de precio REAL (recalcularPrecioWebDirecto / totalPorPersona): solo se mockea la BD.
 vi.mock('@/lib/prisma', () => ({
     prisma: {
-        servicio: { findFirst: vi.fn() },
+        servicio: { findFirst: vi.fn(), findMany: vi.fn() },
         reserva: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
         municipioConfig: { findMany: vi.fn() },
         aliado: { findMany: vi.fn() },
@@ -403,6 +403,81 @@ describe('POST /api/n8n/reservas/crear', () => {
         const r2 = await POST(req({ ...cliente, servicioId: 'svc-guatape', fecha: FUTURA, hora: '07:00', numeroPasajeros: 2, descuentoIdaRegreso: true }));
         expect((await r2.json()).status).toBe('descuento_no_aplica');
     });
+    describe('aeropuerto con origen o destino fuera de Medellín', () => {
+        const municipal = (id: string, es: string, auto: number, van: number) => ({
+            ...base, id, esMunicipal: true, esTraslado: false, nombre: { es, en: es },
+            vehiculosPermitidos: [{ ...VEHICULOS[0], precio: auto }, { ...VEHICULOS[1], precio: van }],
+        });
+        const aeropuerto = {
+            servicioId: 'svc-aeropuerto', fecha: FUTURA, hora: '10:00', numeroPasajeros: 2,
+            aeropuertoNombre: 'JOSE_MARIA_CORDOVA', aeropuertoTipo: 'DESDE', exigirMunicipio: true, soloConsultar: true,
+        };
+        const consultar = async (extra: object) => (await POST(req({ ...aeropuerto, ...extra }))).json();
+
+        beforeEach(() => {
+            prisma.servicio.findFirst.mockResolvedValue(servicioAeropuerto);
+            prisma.municipioConfig.findMany.mockResolvedValue([
+                { id: 'mc-med', nombreES: 'Medellín', nombreEN: 'Medellin', recargo: 0 },
+                { id: 'mc-env', nombreES: 'Envigado', nombreEN: 'Envigado', recargo: 15_000 },
+                { id: 'mc-gua', nombreES: 'Guatapé', nombreEN: 'Guatapé', recargo: 0 },
+                { id: 'mc-rio', nombreES: 'Rionegro', nombreEN: 'Rionegro', recargo: 0 },
+            ]);
+            prisma.servicio.findMany.mockResolvedValue([
+                municipal('m-ceja', 'La Ceja ', 168_000, 336_000),
+                municipal('m-rio', 'Rionegro', 174_000, 348_000),
+                municipal('m-sop', 'Sopetrán', 999_000, 999_000),
+                { ...servicioTraslado, id: 't-sop', nombre: { es: 'Traslado Sopetrán ( solo ida )', en: '' }, vehiculosPermitidos: [{ ...VEHICULOS[0], precio: 300_000 }] },
+                { ...servicioTraslado, id: 't-gua', nombre: { es: 'Traslado Guatapé ( solo ida )', en: '' } },
+                { ...servicioTraslado, id: 't-per', nombre: { es: 'Traslado Pereira', en: '' } },
+            ]);
+        });
+
+        it('sin municipio lo pide en vez de asumir Medellín; el agente anterior (sin exigirMunicipio) sigue igual', async () => {
+            expect((await consultar({})).status).toBe('falta_municipio');
+            expect((await consultar({ exigirMunicipio: undefined })).totalEfectivo).toBe(140_000);
+        });
+
+        it('Medellín y el área metropolitana siguen igual y el desglose dice el municipio', async () => {
+            const med = await consultar({ municipioNombre: 'Medellín' });
+            expect(med.totalEfectivo).toBe(140_000);
+            expect(med.desglose.municipio).toBe('Medellín');
+            const env = await consultar({ municipioNombre: 'envigado' });
+            expect(env.totalEfectivo).toBe(155_000);
+            expect(env.desglose).toMatchObject({ municipio: 'Envigado', recargoMunicipio: 15_000 });
+        });
+
+        it('Guatapé no se cotiza con la tarifa de aeropuerto: remite al traslado solo ida', async () => {
+            const d = await consultar({ municipioNombre: 'guatape' });
+            expect(d).toMatchObject({ success: false, status: 'usar_traslado_guatape', servicioIdSugerido: 't-gua' });
+        });
+
+        it('otro municipio: tarifa solo ida + aeropuerto del mismo vehículo, con las dos partes', async () => {
+            const ceja = await consultar({ municipioNombre: 'La Ceja' });
+            expect(ceja.totalEfectivo).toBe(168_000 + 140_000);
+            expect(ceja.desglose).toMatchObject({ municipio: 'La Ceja', tarifaSoloIdaMunicipio: 168_000, recargoAeropuerto: 140_000 });
+            const van = await consultar({ municipioNombre: 'Rionegro', numeroPasajeros: 4 });
+            expect(van.vehiculo).toBe('Van 5 - 8');
+            expect(van.totalEfectivo).toBe(348_000 + 220_000);
+            // Prefiere el "Traslado Sopetrán (solo ida)" sobre el servicio municipal.
+            expect((await consultar({ municipioNombre: 'sopetran' })).totalEfectivo).toBe(300_000 + 140_000);
+        });
+
+        it('al reservar guarda el municipio y la suma completa', async () => {
+            await POST(req({ ...cliente, ...aeropuerto, soloConsultar: false, formaPago: 'EFECTIVO', municipioNombre: 'La Ceja' }));
+            expect(prisma.reserva.create.mock.calls[0][0].data).toMatchObject({
+                municipio: 'OTRO', otroMunicipio: 'La Ceja', municipioConfigId: null,
+                precioBase: 140_000, tarifaMunicipio: 168_000, precioTotal: 308_000,
+            });
+        });
+
+        it('Olaya, destinos sin tarifa solo ida y grupos sin vehículo en común no reciben un precio inventado', async () => {
+            expect((await consultar({ municipioNombre: 'La Ceja', aeropuertoNombre: 'OLAYA_HERRERA' })).status).toBe('municipio_por_confirmar');
+            expect((await consultar({ municipioNombre: 'Pereira' })).status).toBe('municipio_no_configurado');
+            prisma.servicio.findFirst.mockResolvedValue({ ...servicioAeropuerto, vehiculosPermitidos: [...VEHICULOS, { vehiculoId: 'veh-bus', precio: 700_000, vehiculo: { nombre: 'Bus', capacidadMaxima: 40 } }] });
+            expect((await consultar({ municipioNombre: 'La Ceja', numeroPasajeros: 30 })).status).toBe('sin_vehiculo');
+        });
+    });
+
     describe('huésped referido por un aliado', () => {
         it('queda a nombre del aliado y cobra el precio del aliado + su comisión', async () => {
             prisma.servicioAliado.findUnique.mockResolvedValue({

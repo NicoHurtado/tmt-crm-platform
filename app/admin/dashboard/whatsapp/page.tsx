@@ -46,7 +46,13 @@ interface Conversacion {
     ultimoTexto: string
     traspasos: number
     cotizacion: Cotizacion | null
+    contacto?: Contacto | null
 }
+
+// Quién es el contacto, según la lectura que hace el asistente de la conversación o lo que confirmó el equipo.
+interface Contacto { tipo: string; razon: string; confirmado: boolean }
+
+interface Falla { id: number; telefono: string; origen: string; detalle: string; fecha: string }
 
 interface Conocimiento {
     id: number
@@ -65,6 +71,9 @@ interface Kpis {
     cotizacionesAbiertas: number
     pagadas: number
     ventasPagadas: number
+    ventasConfirmadas?: number
+    porCobrar?: number
+    sugeridosOperativos?: number
     conocimientoPorAprobar: number
 }
 
@@ -76,6 +85,31 @@ const ESTILO_ROL: Record<string, string> = {
     equipo: 'bg-blue-50 text-blue-900 border border-blue-100',
     nota: 'bg-amber-50 text-amber-900 border border-dashed border-amber-300',
     assistant: 'bg-emerald-50 text-emerald-900 border border-emerald-100',
+}
+
+const TIPOS_CONTACTO: Record<string, string> = {
+    cliente: 'Cliente',
+    aliado: 'Aliado',
+    conductor_proveedor: 'Conductor o proveedor',
+    equipo_interno: 'Equipo TMT',
+    no_claro: 'Sin definir',
+}
+
+const ORIGEN_FALLA: Record<string, string> = {
+    modelo: 'El modelo no respondió',
+    consultar_precio: 'Consulta de precio',
+    crear_reserva: 'Creación de reserva',
+    prueba_nocturna: 'Prueba nocturna de precios',
+    aviso: 'Aviso al equipo',
+    aviso_interno: 'Aviso al equipo',
+    ficha: 'Ficha del contacto',
+    contacto: 'Tipo de contacto',
+    precios: 'Memoria de precios',
+}
+
+// El asistente cree que no es un viajero y nadie del equipo lo ha confirmado.
+function sugiereOperativo(c: Conversacion) {
+    return !!c.contacto && !c.contacto.confirmado && ['conductor_proveedor', 'equipo_interno'].includes(c.contacto.tipo) && c.motivoPausa !== 'contacto_operativo'
 }
 
 const MOTIVOS: Record<string, string> = {
@@ -144,6 +178,15 @@ async function llamar(body: Record<string, unknown>) {
     return data
 }
 
+function ContactoBadge({ contacto }: { contacto?: Contacto | null }) {
+    if (!contacto || contacto.tipo === 'no_claro' || (contacto.tipo === 'cliente' && !contacto.confirmado)) return null
+    return (
+        <Badge title={contacto.razon} className="bg-violet-100 text-violet-800 hover:bg-violet-100">
+            {TIPOS_CONTACTO[contacto.tipo] || contacto.tipo}{contacto.confirmado ? '' : ' (según el asistente)'}
+        </Badge>
+    )
+}
+
 function AtencionBadge({ c }: { c: Conversacion }) {
     if (c.atencion === 'traspaso') {
         return <Badge className="bg-red-100 text-red-700 hover:bg-red-100 gap-1"><AlertTriangle className="h-3 w-3" />Requiere atención · {MOTIVOS[c.motivoPausa || ''] || c.motivoPausa}</Badge>
@@ -160,8 +203,9 @@ export default function WhatsAppPanelPage() {
     const [convs, setConvs] = useState<Conversacion[]>([])
     const [cots, setCots] = useState<Cotizacion[]>([])
     const [saber, setSaber] = useState<Conocimiento[]>([])
-    const [tab, setTab] = useState<'conversaciones' | 'cotizaciones' | 'aprendizaje'>('conversaciones')
-    const [filtro, setFiltro] = useState<'todas' | Atencion>('todas')
+    const [tab, setTab] = useState<'conversaciones' | 'cotizaciones' | 'aprendizaje' | 'fallas'>('conversaciones')
+    const [filtro, setFiltro] = useState<'todas' | 'operativos' | Atencion>('todas')
+    const [fallas, setFallas] = useState<Falla[] | null>(null)
     const [busqueda, setBusqueda] = useState('')
     const [chat, setChat] = useState<{ conv: Conversacion; mensajes: Mensaje[] | null } | null>(null)
     const [editando, setEditando] = useState<Conocimiento | null>(null)
@@ -192,7 +236,7 @@ export default function WhatsAppPanelPage() {
     const visibles = useMemo(() => {
         const q = busqueda.trim().toLowerCase()
         return convs
-            .filter(c => filtro === 'todas' || c.atencion === filtro)
+            .filter(c => filtro === 'todas' || (filtro === 'operativos' ? sugiereOperativo(c) : c.atencion === filtro))
             .filter(c => !q || c.nombre.toLowerCase().includes(q) || c.telefono.includes(q) || c.ultimoTexto.toLowerCase().includes(q))
     }, [convs, filtro, busqueda])
 
@@ -206,6 +250,17 @@ export default function WhatsAppPanelPage() {
             toast.error((e as Error).message)
         } finally {
             setOcupado(null)
+        }
+    }
+
+    async function abrirFallas() {
+        setTab('fallas')
+        try {
+            const d = await llamar({ accion: 'fallas' })
+            setFallas(d.fallas || [])
+        } catch (e) {
+            toast.error((e as Error).message)
+            setFallas([])
         }
     }
 
@@ -240,7 +295,9 @@ export default function WhatsAppPanelPage() {
                     ['Conversaciones hoy', kpis?.conversacionesHoy, `${kpis?.atendidasPorBot ?? 0} atendidas por el asistente`],
                     ['Requieren atención', kpis?.traspasosPendientes, 'Avisos sin respuesta del equipo'],
                     ['Cotizaciones abiertas', kpis?.cotizacionesAbiertas, `${kpis?.cotizacionesHoy ?? 0} creadas hoy`],
-                    ['Reservas pagadas', kpis?.pagadas, `${cop(kpis?.ventasPagadas)} recibidos`],
+                    ['Reservas confirmadas', kpis?.pagadas, kpis?.ventasConfirmadas == null
+                        ? `${cop(kpis?.ventasPagadas)} recibidos por adelantado`
+                        : `${cop(kpis.ventasConfirmadas)} en total: ${cop(kpis.ventasPagadas)} recibidos por adelantado y ${cop(kpis.porCobrar)} por cobrar el día del servicio`],
                 ].map(([titulo, valor, detalle]) => (
                     <div key={titulo as string} className={`rounded-xl border bg-white p-4 ${titulo === 'Requieren atención' && Number(valor) > 0 ? 'border-red-300' : 'border-gray-200'}`}>
                         <p className="text-xs font-medium text-gray-500">{titulo}</p>
@@ -255,8 +312,9 @@ export default function WhatsAppPanelPage() {
                     ['conversaciones', 'Conversaciones'],
                     ['cotizaciones', 'Cotizaciones'],
                     ['aprendizaje', `Aprendizaje${propuestas.length ? ` (${propuestas.length} por revisar)` : ''}`],
+                    ['fallas', 'Fallas'],
                 ] as const).map(([k, label]) => (
-                    <button key={k} onClick={() => setTab(k)}
+                    <button key={k} onClick={() => (k === 'fallas' ? abrirFallas() : setTab(k))}
                         className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${tab === k ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
                         {label}
                     </button>
@@ -266,7 +324,7 @@ export default function WhatsAppPanelPage() {
             {tab === 'conversaciones' && (
                 <div className="space-y-3">
                     <div className="flex flex-wrap gap-2 items-center">
-                        {([['todas', 'Todas'], ['traspaso', 'Requieren atención'], ['equipo', 'Las lleva el equipo'], ['bot', 'Las lleva el asistente']] as const).map(([k, label]) => (
+                        {([['todas', 'Todas'], ['traspaso', 'Requieren atención'], ['equipo', 'Las lleva el equipo'], ['bot', 'Las lleva el asistente'], ['operativos', `Posibles conductores o proveedores${kpis?.sugeridosOperativos ? ` (${kpis.sugeridosOperativos})` : ''}`]] as const).map(([k, label]) => (
                             <Button key={k} size="sm" variant={filtro === k ? 'default' : 'outline'} onClick={() => setFiltro(k)}>{label}</Button>
                         ))}
                         <Input placeholder="Buscar por nombre, número o texto" value={busqueda} onChange={e => setBusqueda(e.target.value)} className="max-w-xs ml-auto" />
@@ -283,7 +341,8 @@ export default function WhatsAppPanelPage() {
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className="font-semibold text-gray-900">{c.nombre || 'Sin nombre'}</span>
                                             <span className="text-xs text-gray-500">{mostrarTel(c.telefono)}</span>
-                                            <AtencionBadge c={c} />
+                                            {!(sugiereOperativo(c) && c.atencion === 'bot') && <AtencionBadge c={c} />}
+                                            <ContactoBadge contacto={c.contacto} />
                                             {c.cotizacion && (
                                                 <Badge className={`${ESTADOS_COT[c.cotizacion.estado]?.className || 'bg-gray-100 text-gray-600'} hover:opacity-90`}>
                                                     Cotización {ESTADOS_COT[c.cotizacion.estado]?.label || c.cotizacion.estado} · {cop(c.cotizacion.total)}
@@ -291,6 +350,19 @@ export default function WhatsAppPanelPage() {
                                             )}
                                         </div>
                                         <p className="text-sm text-gray-600 mt-1 truncate">“{c.ultimoTexto || '…'}”</p>
+                                        {sugiereOperativo(c) && (
+                                            <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50 p-2 text-sm text-violet-900">
+                                                <p>Parece conductor, proveedor o del equipo, así que el asistente no le responde mientras ustedes llevan el chat.{c.contacto?.razon ? ` ${c.contacto.razon}` : ''}</p>
+                                                <div className="flex flex-wrap gap-2 mt-2">
+                                                    <Button size="sm" variant="outline" disabled={ocupado === c.telefono}
+                                                        onClick={() => accion(c.telefono, { accion: 'ignorar', telefono: c.telefono }, 'Marcado como contacto operativo: el asistente no le responderá')}>Sí, no responderle</Button>
+                                                    <Button size="sm" variant="outline" disabled={ocupado === c.telefono}
+                                                        onClick={() => accion(c.telefono, { accion: 'contacto', telefono: c.telefono, tipo: 'cliente' }, 'El asistente lo atiende como cliente')}>Es cliente</Button>
+                                                    <Button size="sm" variant="outline" disabled={ocupado === c.telefono}
+                                                        onClick={() => accion(c.telefono, { accion: 'contacto', telefono: c.telefono, tipo: 'aliado' }, 'El asistente lo atiende como aliado')}>Es aliado</Button>
+                                                </div>
+                                            </div>
+                                        )}
                                         <p className="text-xs text-gray-400 mt-1">
                                             Último mensaje del cliente {hace(c.ultimoCliente)}
                                             {c.seguimiento ? ` · seguimiento enviado ${hace(c.seguimiento)}` : ''}
@@ -418,6 +490,23 @@ export default function WhatsAppPanelPage() {
                 </div>
             )}
 
+            {tab === 'fallas' && (
+                <div className="space-y-2">
+                    <p className="text-sm text-gray-600">Últimas fallas del asistente y su causa. El cliente no las ve: el asistente reintenta solo y avisa al equipo si a los 10 minutos sigue fallando.</p>
+                    {!fallas ? (
+                        <div className="space-y-2">{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 w-full" />)}</div>
+                    ) : fallas.length === 0 ? (
+                        <p className="text-sm text-gray-500 py-8 text-center">No hay fallas registradas.</p>
+                    ) : fallas.map(f => (
+                        <div key={f.id} className="rounded-xl border border-gray-200 bg-white p-4">
+                            <p className="text-sm font-medium text-gray-900">{ORIGEN_FALLA[f.origen] || f.origen}{f.telefono ? ` · ${mostrarTel(f.telefono)}` : ''}</p>
+                            <p className="text-sm text-gray-600 break-words">{f.detalle}</p>
+                            <p className="text-xs text-gray-400 mt-1">{fechaHora(f.fecha)}</p>
+                        </div>
+                    ))}
+                </div>
+            )}
+
             <Dialog open={!!chat} onOpenChange={o => !o && setChat(null)}>
                 <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
                     <DialogHeader>
@@ -455,7 +544,13 @@ export default function WhatsAppPanelPage() {
                                     <Button size="sm" variant="outline" disabled={ocupado === chat.conv.telefono} onClick={async () => {
                                         await accion(chat.conv.telefono, { accion: 'ignorar', telefono: chat.conv.telefono }, 'Marcado como contacto operativo: el asistente no le responderá')
                                         setChat(null)
-                                    }}>Es conductor, guía o aliado (no responder)</Button>
+                                    }}>Es conductor, guía o proveedor (no responder)</Button>
+                                )}
+                                {!(chat.conv.contacto?.confirmado && chat.conv.contacto.tipo === 'aliado') && (
+                                    <Button size="sm" variant="outline" disabled={ocupado === chat.conv.telefono} onClick={async () => {
+                                        await accion(chat.conv.telefono, { accion: 'contacto', telefono: chat.conv.telefono, tipo: 'aliado' }, 'El asistente lo atiende como aliado')
+                                        setChat(null)
+                                    }}>Es aliado (atenderlo como aliado)</Button>
                                 )}
                             </div>
                         </div>

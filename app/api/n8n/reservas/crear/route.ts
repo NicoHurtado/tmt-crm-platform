@@ -25,6 +25,7 @@ import { buildDatosFromBody } from '@/types/reserva-datos';
 import { TipoServicio, Municipio, EstadoReserva, EstadoPago } from '@prisma/client';
 import { calcularAnticipo } from '@/lib/anticipo';
 import { buscarAliado } from '@/lib/aliado-match';
+import { buscarTarifaSoloIda, esMedellin, reglaAeropuerto, vehiculoEnComun } from '@/lib/tarifa-aeropuerto-municipio';
 import { esServicioTour, plazoTour, HORA_LIMITE_TOUR } from '@/lib/tour-anticipacion';
 import crypto from 'crypto';
 
@@ -261,17 +262,55 @@ export async function POST(request: NextRequest) {
         let municipioConfigId: string | null = null;
         let municipioConfigRecargo = 0;
         let otroMunicipio: string | null = null;
+        // Aeropuerto con un municipio sin recargo propio: tarifa solo ida Medellín → municipio.
+        let soloIda: { vehiculosPermitidos: any[] } | null = null;
+        const nombreMunicipio = typeof municipioNombre === 'string' ? municipioNombre.trim() : '';
+        // El agente nuevo siempre confirma el municipio en los traslados de aeropuerto: si no llega,
+        // se le pide en vez de asumir Medellín.
+        if (servicio.esAeropuerto && body.exigirMunicipio === true && !nombreMunicipio && !municipio) {
+            return fail(
+                'Falta el municipio del viajero: a dónde va (llegada) o de dónde sale (salida). No supongas que es Medellín.',
+                400,
+                { status: 'falta_municipio' }
+            );
+        }
         if (!esPorPersona && !servicio.esCompartido) {
             if (municipio && MUNICIPIOS_BASE.includes(municipio as Municipio)) {
                 municipioFinal = municipio as Municipio;
-            } else if (typeof municipioNombre === 'string' && municipioNombre.trim()) {
+            } else if (nombreMunicipio && !(servicio.esAeropuerto && esMedellin(nombreMunicipio))) {
                 const configs = await prisma.municipioConfig.findMany({
                     where: { activo: true },
                     select: { id: true, nombreES: true, nombreEN: true, recargo: true },
                 });
                 const buscado = norm(municipioNombre);
                 const mc = configs.find((c) => norm(c.nombreES) === buscado || norm(c.nombreEN) === buscado);
-                if (!mc) {
+                const regla = servicio.esAeropuerto ? reglaAeropuerto(nombreMunicipio, mc ? Number(mc.recargo) || 0 : null) : null;
+                if (regla === 'traslado_guatape' || regla === 'solo_ida_mas_aeropuerto') {
+                    const candidatos = await prisma.servicio.findMany({
+                        where: { activo: true, OR: [{ esMunicipal: true }, { esTraslado: true }] },
+                        include: { vehiculosPermitidos: { include: { vehiculo: true } } },
+                    });
+                    const tarifa = buscarTarifaSoloIda(nombreMunicipio, candidatos as any[]);
+                    if (regla === 'traslado_guatape') {
+                        return fail(
+                            'Aeropuerto – Guatapé se cotiza con el Traslado Guatapé (solo ida), sin recargo de aeropuerto, si el viajero solo necesita que lo llevemos y lo dejemos allá.',
+                            400,
+                            { status: 'usar_traslado_guatape', servicioIdSugerido: tarifa?.id ?? null }
+                        );
+                    }
+                    if (tarifa && aeropuerto === 'OLAYA_HERRERA') {
+                        return fail(
+                            `La tarifa entre el aeropuerto Olaya Herrera y ${nombreMunicipio} la confirma el equipo.`,
+                            400,
+                            { status: 'municipio_por_confirmar' }
+                        );
+                    }
+                    if (tarifa) {
+                        soloIda = tarifa;
+                        otroMunicipio = mc?.nombreES ?? nombreMunicipio;
+                    }
+                }
+                if (!mc && !soloIda) {
                     return fail(
                         `El municipio "${municipioNombre}" no tiene tarifa configurada`,
                         400,
@@ -279,9 +318,9 @@ export async function POST(request: NextRequest) {
                     );
                 }
                 municipioFinal = 'OTRO';
-                municipioConfigId = mc.id;
-                municipioConfigRecargo = Number(mc.recargo) || 0;
-                otroMunicipio = mc.nombreES;
+                municipioConfigId = mc?.id ?? null;
+                municipioConfigRecargo = soloIda ? 0 : Number(mc?.recargo) || 0;
+                otroMunicipio = otroMunicipio ?? mc?.nombreES ?? null;
             } else {
                 municipioFinal = 'MEDELLIN';
             }
@@ -290,7 +329,17 @@ export async function POST(request: NextRequest) {
         // Vehículo: el más pequeño cuya capacidad cubre a los pasajeros (igual que el wizard).
         let vehiculoId: string | null = null;
         let vehiculoNombre: string | null = null;
-        if (!esPorPersona) {
+        let tarifaSoloIda = 0;
+        if (soloIda) {
+            // El mismo vehículo debe tener precio en las dos tarifas (algunos municipios solo tienen auto y van).
+            const comun = vehiculoEnComun(servicioPrecio.vehiculosPermitidos, soloIda.vehiculosPermitidos, numeroPasajeros);
+            if (!comun) {
+                return fail(`No hay vehículo disponible para ${numeroPasajeros} pasajeros a ${otroMunicipio}`, 400, { status: 'sin_vehiculo' });
+            }
+            vehiculoId = comun.vehiculoId;
+            vehiculoNombre = comun.nombre;
+            tarifaSoloIda = comun.tarifaSoloIda;
+        } else if (!esPorPersona) {
             const opciones: Array<{ vehiculoId: string; vehiculo: { nombre: string; capacidadMaxima: number; capacidadMinima?: number | null } }> =
                 [...servicioPrecio.vehiculosPermitidos].sort((a: any, b: any) => a.vehiculo.capacidadMaxima - b.vehiculo.capacidadMaxima);
             const vehiculoEntry = opciones.find((v) =>
@@ -320,14 +369,15 @@ export async function POST(request: NextRequest) {
                 hora,
                 datosDinamicos: datosDinamicos as any,
                 aeropuertoNombre: aeropuerto,
-                municipio: municipioFinal,
-                municipioConfigId,
+                // Con tarifa solo ida, el municipio se suma aparte (puede no existir en MunicipioConfig).
+                municipio: soloIda ? 'MEDELLIN' : municipioFinal,
+                municipioConfigId: soloIda ? null : municipioConfigId,
                 municipioConfigRecargo,
             });
             precioBase = comp.precioBase;
             precioAdicionales = comp.precioAdicionales;
             recargoNocturno = comp.recargoNocturno;
-            tarifaMunicipio = comp.tarifaMunicipio;
+            tarifaMunicipio = soloIda ? tarifaSoloIda : comp.tarifaMunicipio;
         }
 
         precioAdicionales += sillasNinos * VALOR_SILLA_NINO;
@@ -385,7 +435,10 @@ export async function POST(request: NextRequest) {
                 adicionales: precioAdicionales,
                 sillasNinos: sillasNinos * VALOR_SILLA_NINO,
                 recargoNocturno,
+                // Municipio con el que se calculó: el agente lo compara con lo que dijo el viajero.
+                municipio: municipioFinal ? otroMunicipio ?? 'Medellín' : null,
                 recargoMunicipio: tarifaMunicipio,
+                ...(soloIda ? { tarifaSoloIdaMunicipio: tarifaSoloIda, recargoAeropuerto: precioBase } : {}),
                 descuentoIdaRegreso: descuento,
                 comisionAliado,
                 subtotal,
