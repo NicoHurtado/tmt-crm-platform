@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
   ESTADO_BLOQUEO_LABEL, aHoraColombia,
-  type BloqueoAgenda, type EstadoBloqueo, type ReservaSinAsignar, type VehiculoAgenda,
+  type BloqueoAgenda, type EstadoBloqueo, type ReservaDelDia, type VehiculoAgenda,
 } from '@/lib/agenda'
 import { agendaApi, mensajeError } from './api'
 
@@ -17,7 +17,7 @@ import { agendaApi, mensajeError } from './api'
 export type EdicionBloqueo =
   | { tipo: 'nuevo'; fecha: string }
   | { tipo: 'editar'; bloqueo: BloqueoAgenda }
-  | { tipo: 'reserva'; reserva: ReservaSinAsignar }
+  | { tipo: 'reserva'; reserva: ReservaDelDia }
 
 interface Props {
   edicion: EdicionBloqueo | null

@@ -11,7 +11,7 @@ import { buildColombiaDateTime, parseHoraReserva } from '@/lib/google-calendar-s
 import { categoriaDeServicio } from '@/lib/servicio-categoria';
 import {
     MARGEN_MINUTOS, desdeHoraColombia, duracionSugerida,
-    type BloqueoAgenda, type EstadoBloqueo, type EstadoEnvio, type ReservaSinAsignar,
+    type BloqueoAgenda, type EstadoBloqueo, type EstadoEnvio, type ReservaDelDia,
 } from '@/lib/agenda';
 
 type Tx = Prisma.TransactionClient;
@@ -62,7 +62,10 @@ function nombreServicio(nombre: unknown): string {
     return (nombre as { es?: string } | null)?.es ?? 'Servicio';
 }
 
-export function reservaSinAsignar(r: ReservaAgenda, alerta: string | null = null): ReservaSinAsignar {
+function reservaDelDia(
+    r: ReservaAgenda,
+    extra: Pick<ReservaDelDia, 'conductor' | 'asignada' | 'alerta'>,
+): ReservaDelDia {
     const campos = camposDeReserva(r);
     const minutos = duracionSugerida({
         categoria: r.categoriaServicio ?? categoriaDeServicio(r.servicio),
@@ -77,8 +80,8 @@ export function reservaSinAsignar(r: ReservaAgenda, alerta: string | null = null
         fin: new Date(new Date(campos.inicio).getTime() + minutos * 60_000).toISOString(),
         horaPendiente: parseHoraReserva(r.hora) === null,
         notas: r.notas,
-        pagoPendiente: r.estado === 'PENDING_PAYMENT',
-        alerta,
+        estado: r.estado,
+        ...extra,
     };
 }
 
@@ -294,7 +297,7 @@ export async function actualizarBloqueo(id: string, body: Record<string, unknown
         }
         if (antes.estado === 'CANCELADO' && final.estado !== 'CANCELADO' && antes.reservaCodigo) {
             // La reserva pudo cancelarse o reasignarse mientras tanto: se asigna de nuevo desde la lista.
-            throw new AgendaError(409, 'Asigna de nuevo la reserva desde «Sin asignar»');
+            throw new AgendaError(409, 'Asigna de nuevo la reserva desde «Reservas»');
         }
         if (final.estado !== 'CANCELADO') await validarCupo(tx, final, id);
         return tx.bloqueoVehiculo.update({
@@ -396,23 +399,30 @@ async function sincronizarUno(id: string): Promise<void> {
     });
 }
 
-/** Reservas de la plataforma en el rango que todavía no tienen vehículo en la agenda. */
-export async function reservasSinAsignar(desde: Date, hasta: Date, incluirPendientes: boolean): Promise<ReservaSinAsignar[]> {
+/** Todas las reservas de la plataforma en el rango, en cualquier estado menos canceladas. */
+export async function reservasDelRango(desde: Date, hasta: Date): Promise<ReservaDelDia[]> {
     const reservas = await prisma.reserva.findMany({
         where: {
             // `fecha` se guarda al mediodía UTC del día del servicio.
             fecha: { gte: desde, lt: hasta },
-            estado: { in: ['CONFIRMED_UNASSIGNED', 'CONFIRMED_ASSIGNED', ...(incluirPendientes ? ['PENDING_PAYMENT' as const] : [])] },
-            bloqueosVehiculo: { none: { estado: { not: 'CANCELADO' } } },
+            estado: { not: 'CANCELLED' },
         },
         include: {
             ...INCLUDE_RESERVA,
-            bloqueosVehiculo: { where: { motivoLiberacion: { not: null } }, orderBy: { updatedAt: 'desc' }, take: 1 },
+            conductor: { select: { nombre: true, placa: true } },
+            bloqueosVehiculo: { orderBy: { updatedAt: 'desc' }, include: { vehiculo: { select: { placa: true } } } },
         },
         orderBy: [{ fecha: 'asc' }, { hora: 'asc' }],
-        take: 300,
+        take: 1000,
     });
     return reservas
-        .map((r) => reservaSinAsignar(r, r.bloqueosVehiculo[0]?.motivoLiberacion ?? null))
+        .map((r) => {
+            const vigente = r.bloqueosVehiculo.find((b) => b.estado !== 'CANCELADO');
+            return reservaDelDia(r, {
+                conductor: r.conductor ? `${r.conductor.nombre.trim()} · ${r.conductor.placa}` : null,
+                asignada: vigente ? { bloqueoId: vigente.id, placa: vigente.vehiculo.placa } : null,
+                alerta: vigente ? null : r.bloqueosVehiculo.find((b) => b.motivoLiberacion)?.motivoLiberacion ?? null,
+            });
+        })
         .sort((a, b) => a.inicio.localeCompare(b.inicio));
 }

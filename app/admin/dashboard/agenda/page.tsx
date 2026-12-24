@@ -15,11 +15,11 @@ import BloqueoCard from '@/components/admin/agenda/BloqueoCard'
 import BloqueoDialog, { type EdicionBloqueo } from '@/components/admin/agenda/BloqueoDialog'
 import EnvioDialog from '@/components/admin/agenda/EnvioDialog'
 import VehiculoDialog from '@/components/admin/agenda/VehiculoDialog'
-import { COLOR_ESTADO, agendaApi, horaCorta, mensajeError, type DatosAgenda } from '@/components/admin/agenda/api'
+import { COLOR_ESTADO, ESTADO_RESERVA, agendaApi, horaCorta, mensajeError, type DatosAgenda } from '@/components/admin/agenda/api'
 import { aHoraColombia, fechaHoraLegible, type BloqueoAgenda, type VehiculoAgenda } from '@/lib/agenda'
 import { cn } from '@/lib/utils'
 
-type Vista = 'agenda' | 'sin' | 'vehiculos'
+type Vista = 'agenda' | 'reservas' | 'vehiculos'
 
 const hoy = () => aHoraColombia(new Date()).slice(0, 10)
 const sumarDias = (f: string, n: number) => {
@@ -37,7 +37,6 @@ export default function AgendaPage() {
   const [fecha, setFecha] = useState(hoy)
   const [dias, setDias] = useState<1 | 7>(1)
   const [placa, setPlaca] = useState('')
-  const [pendientes, setPendientes] = useState(false)
   const [cancelados, setCancelados] = useState(false)
   const [datos, setDatos] = useState<DatosAgenda | null>(null)
   const [error, setError] = useState('')
@@ -50,13 +49,13 @@ export default function AgendaPage() {
   const cargar = useCallback(async () => {
     const n = ++pedido.current
     try {
-      const q = new URLSearchParams({ desde: fecha, hasta: sumarDias(fecha, dias - 1), pendientes: pendientes ? '1' : '0' })
+      const q = new URLSearchParams({ desde: fecha, hasta: sumarDias(fecha, dias - 1) })
       const d = await agendaApi<DatosAgenda>(`?${q}`)
       if (n === pedido.current) { setDatos(d); setError('') }
     } catch (e) {
       if (n === pedido.current) setError(mensajeError(e))
     }
-  }, [fecha, dias, pendientes])
+  }, [fecha, dias])
 
   useEffect(() => { setDatos(null); cargar() }, [cargar])
   // Otra persona puede estar asignando al mismo tiempo: se refresca al volver a la pestaña.
@@ -66,6 +65,7 @@ export default function AgendaPage() {
   }, [cargar])
 
   const vehiculos = datos?.vehiculos ?? []
+  const hayActivos = vehiculos.some((v) => v.activo)
   const porId = new Map(vehiculos.map((v) => [v.id, v]))
   const delFiltro = (datos?.bloqueos ?? []).filter((b) => !placa || b.placa === placa)
   const activos = delFiltro.filter((b) => b.estado !== 'CANCELADO')
@@ -105,7 +105,7 @@ export default function AgendaPage() {
         actions={
           <>
             <Button variant="outline" onClick={() => setFicha('nuevo')}><Plus size={15} className="mr-1" />Vehículo</Button>
-            <Button onClick={() => setEdicion({ tipo: 'nuevo', fecha })} disabled={!vehiculos.some((v) => v.activo)}>
+            <Button onClick={() => setEdicion({ tipo: 'nuevo', fecha })} disabled={!hayActivos}>
               <Plus size={15} className="mr-1" />Ocupar vehículo
             </Button>
           </>
@@ -113,8 +113,8 @@ export default function AgendaPage() {
       />
       <AdminTabs>
         <AdminTab active={vista === 'agenda'} onClick={() => setVista('agenda')}>Agenda</AdminTab>
-        <AdminTab active={vista === 'sin'} onClick={() => setVista('sin')}>
-          Sin asignar{datos ? ` (${datos.sinAsignar.length})` : ''}
+        <AdminTab active={vista === 'reservas'} onClick={() => setVista('reservas')}>
+          Reservas{datos ? ` (${datos.reservas.length})` : ''}
         </AdminTab>
         <AdminTab active={vista === 'vehiculos'} onClick={() => setVista('vehiculos')}>Vehículos</AdminTab>
       </AdminTabs>
@@ -133,7 +133,7 @@ export default function AgendaPage() {
               </button>
             ))}
           </div>
-          {vista === 'agenda' ? (
+          {vista === 'agenda' && (
             <>
               <select aria-label="Filtrar por placa" value={placa} onChange={(e) => setPlaca(e.target.value)}
                 className="h-9 rounded-md border border-neutral-200 bg-white px-2 text-sm">
@@ -144,10 +144,6 @@ export default function AgendaPage() {
                 <input type="checkbox" checked={cancelados} onChange={(e) => setCancelados(e.target.checked)} />Ver cancelados
               </label>
             </>
-          ) : (
-            <label className="flex items-center gap-1.5 text-sm text-neutral-600">
-              <input type="checkbox" checked={pendientes} onChange={(e) => setPendientes(e.target.checked)} />Incluir pendientes de pago
-            </label>
           )}
         </div>
       )}
@@ -159,16 +155,18 @@ export default function AgendaPage() {
       )}
       {!datos && !error && <Skeleton className="h-64 w-full" />}
 
+      {datos && !hayActivos && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-900">
+          Para asignar servicios, primero registra un vehículo con su placa, capacidad y conductor.
+          <Button onClick={() => setFicha('nuevo')}><Plus size={15} className="mr-1" />Registrar vehículo</Button>
+        </div>
+      )}
+
       {datos && vista === 'agenda' && (
         <>
           {porAvisar.length > 0 && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
               {porAvisar.length === 1 ? 'Un servicio cambió' : `${porAvisar.length} servicios cambiaron`} después de enviarse al conductor. Vuelve a avisarle.
-            </p>
-          )}
-          {!vehiculos.length && (
-            <p className="rounded-lg border border-dashed border-neutral-300 p-6 text-center text-sm text-neutral-500">
-              Todavía no hay vehículos. Agrega el primero con su placa, capacidad y conductor.
             </p>
           )}
           {filas.length > 0 && (
@@ -239,14 +237,20 @@ export default function AgendaPage() {
         </>
       )}
 
-      {datos && vista === 'sin' && (datos.sinAsignar.length
+      {datos && vista === 'reservas' && (datos.reservas.length
         ? (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {datos.sinAsignar.map((r) => (
+            {datos.reservas.map((r) => (
               <div key={r.id} className="rounded-lg border border-neutral-200 bg-white p-3 space-y-2 min-w-0">
                 <div className="flex justify-between gap-2">
                   <p className="text-sm font-semibold text-neutral-900">{fechaHoraLegible(r.inicio)}</p>
                   <span className="text-xs text-neutral-500 shrink-0">{r.codigo}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  <span className={cn('rounded px-1.5 py-0.5', ESTADO_RESERVA[r.estado].color)}>{ESTADO_RESERVA[r.estado].texto}</span>
+                  <span className={cn('rounded px-1.5 py-0.5', r.asignada ? 'bg-neutral-900 text-white' : 'bg-neutral-100 text-neutral-600')}>
+                    {r.asignada ? r.asignada.placa : 'Sin vehículo'}
+                  </span>
                 </div>
                 <div className="text-sm text-neutral-700 break-words">
                   <p>{r.servicio}</p>
@@ -255,15 +259,27 @@ export default function AgendaPage() {
                 </div>
                 {r.alerta && <p className="text-xs text-red-700">{r.alerta}</p>}
                 {r.horaPendiente && <p className="text-xs text-amber-700">Hora por confirmar</p>}
-                {r.pagoPendiente && <p className="text-xs text-amber-700">Pendiente de pago</p>}
-                <Button size="sm" className="min-h-9" disabled={!vehiculos.some((v) => v.activo)} onClick={() => setEdicion({ tipo: 'reserva', reserva: r })}>
-                  Asignar vehículo
-                </Button>
+                {!r.asignada && r.conductor && <p className="text-xs text-neutral-600">Conductor en la reserva: {r.conductor}</p>}
+                {r.asignada
+                  ? (
+                    <Button size="sm" variant="outline" className="min-h-9" onClick={() => {
+                      const b = datos.bloqueos.find((x) => x.id === r.asignada?.bloqueoId)
+                      if (b) setEdicion({ tipo: 'editar', bloqueo: b })
+                      else toast.info('Su horario quedó en otra fecha de la agenda')
+                    }}>
+                      Ver horario
+                    </Button>
+                  )
+                  : (
+                    <Button size="sm" className="min-h-9" onClick={() => hayActivos ? setEdicion({ tipo: 'reserva', reserva: r }) : setFicha('nuevo')}>
+                      {hayActivos ? 'Asignar vehículo' : 'Registrar vehículo'}
+                    </Button>
+                  )}
               </div>
             ))}
           </div>
         )
-        : <p className="text-sm text-neutral-500">No hay reservas sin vehículo en estas fechas.</p>)}
+        : <p className="text-sm text-neutral-500">No hay reservas en estas fechas.</p>)}
 
       {datos && vista === 'vehiculos' && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -288,7 +304,7 @@ export default function AgendaPage() {
             <AlertDialogTitle>¿Liberar este horario?</AlertDialogTitle>
             <AlertDialogDescription>
               {liberar && `${liberar.placa} quedará libre el ${fechaHoraLegible(liberar.inicio)}.`}
-              {liberar?.reservaCodigo && ' La reserva no se cancela: vuelve a «Sin asignar».'}
+              {liberar?.reservaCodigo && ' La reserva no se cancela: queda otra vez sin vehículo.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

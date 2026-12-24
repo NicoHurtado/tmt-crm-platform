@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { desdeHoraColombia } from '@/lib/agenda';
-import { AgendaError, INCLUDE_BLOQUEO, aBloqueoAgenda, reservasSinAsignar, sincronizarReservas } from '@/lib/agenda-server';
+import { AgendaError, INCLUDE_BLOQUEO, aBloqueoAgenda, reservasDelRango, sincronizarReservas } from '@/lib/agenda-server';
 import { responder } from '@/lib/agenda-api';
 
 export const dynamic = 'force-dynamic';
@@ -9,8 +9,8 @@ export const dynamic = 'force-dynamic';
 const MAX_DIAS = 100;
 
 /**
- * GET /api/admin/agenda?desde=YYYY-MM-DD&hasta=YYYY-MM-DD[&placa=][&pendientes=1]
- * Vehículos, horarios del rango (ambos días incluidos) y reservas sin vehículo.
+ * GET /api/admin/agenda?desde=YYYY-MM-DD&hasta=YYYY-MM-DD[&placa=]
+ * Vehículos, horarios del rango (ambos días incluidos) y reservas (todas menos las canceladas).
  */
 export async function GET(req: NextRequest) {
     return responder(async () => {
@@ -23,15 +23,16 @@ export async function GET(req: NextRequest) {
         const placa = q.get('placa')?.trim().toUpperCase();
 
         await sincronizarReservas();
-        const [vehiculos, bloqueos, sinAsignar] = await Promise.all([
+        const [vehiculos, bloqueos, reservas] = await Promise.all([
             prisma.vehiculoFlota.findMany({ orderBy: [{ activo: 'desc' }, { placa: 'asc' }] }),
             prisma.bloqueoVehiculo.findMany({
                 where: { inicio: { lt: hasta }, fin: { gt: desde }, ...(placa ? { vehiculo: { placa } } : {}) },
                 include: INCLUDE_BLOQUEO,
                 orderBy: { inicio: 'asc' },
             }),
-            placa ? [] : reservasSinAsignar(desde, hasta, q.get('pendientes') === '1'),
+            placa ? [] : reservasDelRango(desde, hasta),
         ]);
-        return { vehiculos, bloqueos: bloqueos.map(aBloqueoAgenda), sinAsignar };
+        // `sinAsignar`: para las pantallas que sigan abiertas con la versión anterior.
+        return { vehiculos, bloqueos: bloqueos.map(aBloqueoAgenda), reservas, sinAsignar: reservas.filter((r) => !r.asignada) };
     });
 }

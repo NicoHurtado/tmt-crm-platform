@@ -58,7 +58,11 @@ export interface BloqueoAgenda {
     ultimoEnvio: { usuario: string; fecha: string } | null;
 }
 
-export interface ReservaSinAsignar {
+export type EstadoReservaAgenda =
+    | 'PENDING_PAYMENT' | 'CONFIRMED_UNASSIGNED' | 'CONFIRMED_ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'PAYMENT_FAILED';
+
+/** Reserva de la plataforma, con o sin vehículo en la agenda. */
+export interface ReservaDelDia {
     id: string;
     codigo: string;
     servicio: string;
@@ -73,7 +77,11 @@ export interface ReservaSinAsignar {
     valorServicio: number | null;
     comision: number | null;
     notas: string | null;
-    pagoPendiente: boolean;
+    estado: EstadoReservaAgenda;
+    /** Conductor puesto en la reserva; no reserva el horario de ningún vehículo. */
+    conductor: string | null;
+    /** Horario vigente de la reserva en la agenda, si ya tiene vehículo. */
+    asignada: { bloqueoId: string; placa: string } | null;
     /** Por qué volvió a la lista después de haber estado asignada. */
     alerta: string | null;
 }
