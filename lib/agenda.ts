@@ -30,6 +30,14 @@ export interface VehiculoAgenda {
     activo: boolean;
 }
 
+/** Conductor de la sección Conductores que se puede escoger al asignar. */
+export interface ConductorAgenda {
+    id: string;
+    nombre: string;
+    celular: string;
+    placa: string;
+}
+
 export type EstadoEnvio = 'sin_enviar' | 'enviado' | 'reenviar' | 'avisar_cancelacion';
 
 export interface BloqueoAgenda {
@@ -79,7 +87,7 @@ export interface ReservaDelDia {
     notas: string | null;
     estado: EstadoReservaAgenda;
     /** Conductor puesto en la reserva; no reserva el horario de ningún vehículo. */
-    conductor: string | null;
+    conductor: { id: string; texto: string } | null;
     /** Horario vigente de la reserva en la agenda, si ya tiene vehículo. */
     asignada: { bloqueoId: string; placa: string } | null;
     /** Por qué volvió a la lista después de haber estado asignada. */
@@ -139,6 +147,32 @@ export function conductorDe(
     // Si hay reemplazo sin celular NO se cae al celular del habitual: le llegaría a quien no es.
     if (b.conductorReemplazo.trim()) return { nombre: b.conductorReemplazo.trim(), celular: b.celularReemplazo.trim() };
     return { nombre: v.conductorHabitual, celular: v.celularConductor };
+}
+
+export const normalizarPlaca = (placa: string) => placa.toUpperCase().replace(/[\s-]/g, '');
+
+/**
+ * Lo que queda en el horario al escoger un conductor: su carro, si aún no hay uno escogido,
+ * y sus datos como reemplazo solo cuando no es el conductor habitual de ese carro.
+ */
+export function alEscogerConductor(c: ConductorAgenda, vehiculos: VehiculoAgenda[], vehiculoId = '') {
+    const v = vehiculos.find((x) => (vehiculoId ? x.id === vehiculoId : x.activo && x.placa === c.placa));
+    const habitual = !!v && v.conductorHabitual.trim().toLowerCase() === c.nombre.toLowerCase()
+        && numeroWhatsApp(v.celularConductor) === numeroWhatsApp(c.celular);
+    return {
+        vehiculoId: v?.id ?? vehiculoId,
+        conductorReemplazo: habitual ? '' : c.nombre,
+        celularReemplazo: habitual ? '' : c.celular,
+    };
+}
+
+/** Capacidad mínima que ha demostrado un carro según los pasajeros de sus servicios; 4 si no tiene ninguno. */
+export function estimarCapacidad(pasajeros: number[]): number {
+    const orden = [...pasajeros].sort((a, b) => b - a);
+    if (!orden.length) return 4;
+    // Un grupo grande aislado suele repartirse en varios carros: con muchos servicios debe repetirse.
+    const max = orden.length < 20 ? orden[0] : orden.find((n, i) => n <= 4 || orden[i + 1] === n) ?? orden[0];
+    return Math.min(100, Math.max(3, max));
 }
 
 /** Número para wa.me. Diez dígitos = celular colombiano; "" si no parece un teléfono. */

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { desdeHoraColombia } from '@/lib/agenda';
-import { AgendaError, INCLUDE_BLOQUEO, aBloqueoAgenda, reservasDelRango, sincronizarReservas } from '@/lib/agenda-server';
+import { AgendaError, INCLUDE_BLOQUEO, aBloqueoAgenda, conductoresDeAgenda, reservasDelRango, sincronizarReservas } from '@/lib/agenda-server';
 import { responder } from '@/lib/agenda-api';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
         const placa = q.get('placa')?.trim().toUpperCase();
 
         await sincronizarReservas();
+        const conductores = await conductoresDeAgenda();
         const [vehiculos, bloqueos, reservas] = await Promise.all([
             prisma.vehiculoFlota.findMany({ orderBy: [{ activo: 'desc' }, { placa: 'asc' }] }),
             prisma.bloqueoVehiculo.findMany({
@@ -33,6 +34,6 @@ export async function GET(req: NextRequest) {
             placa ? [] : reservasDelRango(desde, hasta),
         ]);
         // `sinAsignar`: para las pantallas que sigan abiertas con la versión anterior.
-        return { vehiculos, bloqueos: bloqueos.map(aBloqueoAgenda), reservas, sinAsignar: reservas.filter((r) => !r.asignada) };
+        return { vehiculos, conductores, bloqueos: bloqueos.map(aBloqueoAgenda), reservas, sinAsignar: reservas.filter((r) => !r.asignada) };
     });
 }

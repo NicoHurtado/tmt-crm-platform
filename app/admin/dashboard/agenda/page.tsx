@@ -16,7 +16,7 @@ import BloqueoDialog, { type EdicionBloqueo } from '@/components/admin/agenda/Bl
 import EnvioDialog from '@/components/admin/agenda/EnvioDialog'
 import VehiculoDialog from '@/components/admin/agenda/VehiculoDialog'
 import { COLOR_ESTADO, ESTADO_RESERVA, agendaApi, horaCorta, mensajeError, type DatosAgenda } from '@/components/admin/agenda/api'
-import { aHoraColombia, fechaHoraLegible, type BloqueoAgenda, type VehiculoAgenda } from '@/lib/agenda'
+import { aHoraColombia, alEscogerConductor, fechaHoraLegible, type BloqueoAgenda, type ReservaDelDia, type VehiculoAgenda } from '@/lib/agenda'
 import { cn } from '@/lib/utils'
 
 type Vista = 'agenda' | 'reservas' | 'vehiculos'
@@ -38,6 +38,7 @@ export default function AgendaPage() {
   const [dias, setDias] = useState<1 | 7>(1)
   const [placa, setPlaca] = useState('')
   const [cancelados, setCancelados] = useState(false)
+  const [todosLosCarros, setTodosLosCarros] = useState(false)
   const [datos, setDatos] = useState<DatosAgenda | null>(null)
   const [error, setError] = useState('')
   const [edicion, setEdicion] = useState<EdicionBloqueo | null>(null)
@@ -74,9 +75,16 @@ export default function AgendaPage() {
     ...activos,
     ...delFiltro.filter((b) => b.estado === 'CANCELADO' && (cancelados || b.envio === 'avisar_cancelacion')),
   ].sort((a, b) => a.inicio.localeCompare(b.inicio))
-  const filas = vehiculos.filter((v) => (!placa || v.placa === placa) && (v.activo || activos.some((b) => b.vehiculoId === v.id)))
+  // Los afiliados son muchos: sin pedirlos todos, solo salen los que tienen servicio en estas fechas.
+  const filas = vehiculos.filter((v) => (placa
+    ? v.placa === placa
+    : (v.activo && (todosLosCarros || v.vinculacion === 'PROPIO')) || activos.some((b) => b.vehiculoId === v.id)))
   const fechas = Array.from({ length: dias }, (_, i) => sumarDias(fecha, i))
 
+  const asignar = (r: ReservaDelDia) => {
+    const c = datos?.conductores.find((x) => x.id === r.conductor?.id)
+    setEdicion({ tipo: 'reserva', reserva: r, conductor: c && alEscogerConductor(c, vehiculos) })
+  }
   const guardado = (b: BloqueoAgenda) => { setEdicion(null); cargar(); abrirEnvioSiCambio(b) }
   const abrirEnvioSiCambio = (b: BloqueoAgenda) => {
     const v = porId.get(b.vehiculoId)
@@ -142,6 +150,9 @@ export default function AgendaPage() {
               </select>
               <label className="flex items-center gap-1.5 text-sm text-neutral-600">
                 <input type="checkbox" checked={cancelados} onChange={(e) => setCancelados(e.target.checked)} />Ver cancelados
+              </label>
+              <label className="hidden lg:flex items-center gap-1.5 text-sm text-neutral-600">
+                <input type="checkbox" checked={todosLosCarros} onChange={(e) => setTodosLosCarros(e.target.checked)} />Ver todos los carros
               </label>
             </>
           )}
@@ -259,7 +270,7 @@ export default function AgendaPage() {
                 </div>
                 {r.alerta && <p className="text-xs text-red-700">{r.alerta}</p>}
                 {r.horaPendiente && <p className="text-xs text-amber-700">Hora por confirmar</p>}
-                {!r.asignada && r.conductor && <p className="text-xs text-neutral-600">Conductor en la reserva: {r.conductor}</p>}
+                {!r.asignada && r.conductor && <p className="text-xs text-neutral-600">Conductor en la reserva: {r.conductor.texto}</p>}
                 {r.asignada
                   ? (
                     <Button size="sm" variant="outline" className="min-h-9" onClick={() => {
@@ -271,7 +282,7 @@ export default function AgendaPage() {
                     </Button>
                   )
                   : (
-                    <Button size="sm" className="min-h-9" onClick={() => hayActivos ? setEdicion({ tipo: 'reserva', reserva: r }) : setFicha('nuevo')}>
+                    <Button size="sm" className="min-h-9" onClick={() => hayActivos ? asignar(r) : setFicha('nuevo')}>
                       {hayActivos ? 'Asignar vehículo' : 'Registrar vehículo'}
                     </Button>
                   )}
@@ -294,7 +305,7 @@ export default function AgendaPage() {
         </div>
       )}
 
-      <BloqueoDialog edicion={edicion} vehiculos={vehiculos} onClose={() => setEdicion(null)} onGuardado={guardado} />
+      <BloqueoDialog edicion={edicion} vehiculos={vehiculos} conductores={datos?.conductores ?? []} onClose={() => setEdicion(null)} onGuardado={guardado} />
       <VehiculoDialog vehiculo={ficha} onClose={() => setFicha(null)} onGuardado={() => { setFicha(null); cargar() }}
         onEnviar={(bloqueo, vehiculo) => { setFicha(null); setEnvio({ bloqueo, vehiculo }) }} />
       <EnvioDialog envio={envio} onClose={() => setEnvio(null)} onRegistrado={cargar} />

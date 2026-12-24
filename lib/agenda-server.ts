@@ -10,8 +10,8 @@ import { getDatos, origenDestinoReserva } from '@/types/reserva-datos';
 import { buildColombiaDateTime, parseHoraReserva } from '@/lib/google-calendar-service';
 import { categoriaDeServicio } from '@/lib/servicio-categoria';
 import {
-    MARGEN_MINUTOS, desdeHoraColombia, duracionSugerida,
-    type BloqueoAgenda, type EstadoBloqueo, type EstadoEnvio, type ReservaDelDia,
+    MARGEN_MINUTOS, desdeHoraColombia, duracionSugerida, estimarCapacidad, normalizarPlaca, numeroWhatsApp,
+    type BloqueoAgenda, type ConductorAgenda, type EstadoBloqueo, type EstadoEnvio, type ReservaDelDia,
 } from '@/lib/agenda';
 
 type Tx = Prisma.TransactionClient;
@@ -409,7 +409,7 @@ export async function reservasDelRango(desde: Date, hasta: Date): Promise<Reserv
         },
         include: {
             ...INCLUDE_RESERVA,
-            conductor: { select: { nombre: true, placa: true } },
+            conductor: { select: { id: true, nombre: true, placa: true } },
             bloqueosVehiculo: { orderBy: { updatedAt: 'desc' }, include: { vehiculo: { select: { placa: true } } } },
         },
         orderBy: [{ fecha: 'asc' }, { hora: 'asc' }],
@@ -419,10 +419,67 @@ export async function reservasDelRango(desde: Date, hasta: Date): Promise<Reserv
         .map((r) => {
             const vigente = r.bloqueosVehiculo.find((b) => b.estado !== 'CANCELADO');
             return reservaDelDia(r, {
-                conductor: r.conductor ? `${r.conductor.nombre.trim()} · ${r.conductor.placa}` : null,
+                conductor: r.conductor ? { id: r.conductor.id, texto: `${r.conductor.nombre.trim()} · ${normalizarPlaca(r.conductor.placa)}` } : null,
                 asignada: vigente ? { bloqueoId: vigente.id, placa: vigente.vehiculo.placa } : null,
                 alerta: vigente ? null : r.bloqueosVehiculo.find((b) => b.motivoLiberacion)?.motivoLiberacion ?? null,
             });
         })
         .sort((a, b) => a.inicio.localeCompare(b.inicio));
+}
+
+// ─── Conductores de la plataforma ────────────────────────────
+
+/**
+ * Conductores activos para escoger al asignar. Si el carro de alguno no está en la agenda, se
+ * agrega con la capacidad estimada; los que ya están no se tocan, aunque estén inactivos.
+ */
+export async function conductoresDeAgenda(): Promise<ConductorAgenda[]> {
+    const [filas, flota] = await Promise.all([
+        prisma.conductor.findMany({
+            where: { activo: true },
+            select: { id: true, nombre: true, telefono: true, whatsapp: true, placa: true },
+            orderBy: { createdAt: 'desc' },
+        }),
+        prisma.vehiculoFlota.findMany({ select: { placa: true } }),
+    ]);
+    const conductores = filas.map((c) => ({
+        id: c.id,
+        nombre: c.nombre.trim().replace(/\s+/g, ' '),
+        // Hay números guardados sin el 57 pero con "+": se prefiere el que sí parece un celular.
+        celular: [c.telefono, c.whatsapp].find((t) => /^(57)?3\d{9}$/.test(t.replace(/\D/g, '')))
+            ?? [c.telefono, c.whatsapp].find((t) => numeroWhatsApp(t)) ?? '',
+        placa: normalizarPlaca(c.placa),
+    }));
+
+    const conocidas = new Set(flota.map((v) => v.placa));
+    const nuevos = conductores.filter((c) => {
+        if (!/^[A-Z0-9]{5,7}$/.test(c.placa) || conocidas.has(c.placa)) return false;
+        conocidas.add(c.placa);
+        return true;
+    });
+    if (nuevos.length) {
+        const placas = new Map(filas.map((c) => [c.id, normalizarPlaca(c.placa)]));
+        const reservas = await prisma.reserva.findMany({
+            where: { estado: { not: 'CANCELLED' }, conductorId: { in: filas.map((c) => c.id) } },
+            select: { conductorId: true, numeroPasajeros: true },
+        });
+        await prisma.vehiculoFlota.createMany({
+            data: nuevos.map((c) => {
+                const capacidad = estimarCapacidad(
+                    reservas.filter((r) => placas.get(r.conductorId ?? '') === c.placa).map((r) => r.numeroPasajeros),
+                );
+                return {
+                    placa: c.placa,
+                    tipo: capacidad <= 4 ? 'Automóvil' : capacidad <= 18 ? 'Van' : 'Bus',
+                    capacidad,
+                    conductorHabitual: c.nombre,
+                    celularConductor: c.celular,
+                    vinculacion: 'AFILIADO' as const,
+                    notas: 'Cargado desde Conductores. Tipo, capacidad y vinculación estimados: confirmar.',
+                };
+            }),
+            skipDuplicates: true,
+        });
+    }
+    return conductores.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }

@@ -8,8 +8,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ESTADO_BLOQUEO_LABEL, aHoraColombia,
-  type BloqueoAgenda, type EstadoBloqueo, type ReservaDelDia, type VehiculoAgenda,
+  ESTADO_BLOQUEO_LABEL, aHoraColombia, alEscogerConductor, numeroWhatsApp,
+  type BloqueoAgenda, type ConductorAgenda, type EstadoBloqueo, type ReservaDelDia, type VehiculoAgenda,
 } from '@/lib/agenda'
 import { agendaApi, mensajeError } from './api'
 
@@ -17,11 +17,12 @@ import { agendaApi, mensajeError } from './api'
 export type EdicionBloqueo =
   | { tipo: 'nuevo'; fecha: string }
   | { tipo: 'editar'; bloqueo: BloqueoAgenda }
-  | { tipo: 'reserva'; reserva: ReservaDelDia }
+  | { tipo: 'reserva'; reserva: ReservaDelDia; conductor?: ReturnType<typeof alEscogerConductor> }
 
 interface Props {
   edicion: EdicionBloqueo | null
   vehiculos: VehiculoAgenda[]
+  conductores: ConductorAgenda[]
   onClose: () => void
   onGuardado: (b: BloqueoAgenda) => void
 }
@@ -41,7 +42,7 @@ function formInicial(e: EdicionBloqueo): Form {
     ...(e.tipo === 'editar' ? {
       vehiculoId: e.bloqueo.vehiculoId, estado: e.bloqueo.estado,
       conductorReemplazo: e.bloqueo.conductorReemplazo, celularReemplazo: e.bloqueo.celularReemplazo,
-    } : {}),
+    } : e.conductor),
     inicio: aHoraColombia(d.inicio), fin: aHoraColombia(d.fin),
     cliente: d.cliente, celular: d.celular, recogida: d.recogida, destino: d.destino,
     pasajeros: String(d.pasajeros), valorServicio: d.valorServicio?.toString() ?? '',
@@ -60,12 +61,13 @@ function Campo({ label, className, children }: { label: string; className?: stri
 
 const SELECT = 'h-10 w-full rounded-md border border-neutral-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40'
 
-export default function BloqueoDialog({ edicion, vehiculos, onClose, onGuardado }: Props) {
+export default function BloqueoDialog({ edicion, vehiculos, conductores, onClose, onGuardado }: Props) {
   const [form, setForm] = useState<Form>(VACIO)
   const [libres, setLibres] = useState<VehiculoAgenda[] | null>(null)
   const [guardando, setGuardando] = useState(false)
+  const [otro, setOtro] = useState(false)
 
-  useEffect(() => { if (edicion) setForm(formInicial(edicion)) }, [edicion])
+  useEffect(() => { if (edicion) { setForm(formInicial(edicion)); setOtro(false) } }, [edicion])
 
   const excluir = edicion?.tipo === 'editar' ? edicion.bloqueo.id : ''
   const mantenimiento = form.estado === 'MANTENIMIENTO'
@@ -93,6 +95,16 @@ export default function BloqueoDialog({ edicion, vehiculos, onClose, onGuardado 
   )
 
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+
+  const escogido = conductores.find((c) =>
+    c.nombre === form.conductorReemplazo && numeroWhatsApp(c.celular) === numeroWhatsApp(form.celularReemplazo))
+  const suCarro = escogido && vehiculos.find((v) => v.activo && v.placa === escogido.placa && v.id !== form.vehiculoId)
+  const aMano = otro || (!escogido && !!(form.conductorReemplazo || form.celularReemplazo))
+  const cambiarConductor = (valor: string) => {
+    setOtro(valor === 'otro')
+    const c = conductores.find((x) => x.id === valor)
+    setForm((f) => ({ ...f, ...(c ? alEscogerConductor(c, vehiculos, f.vehiculoId) : { conductorReemplazo: '', celularReemplazo: '' }) }))
+  }
 
   // Al mover el inicio se mueve también el final, para conservar la duración.
   const cambiarInicio = (inicio: string) => setForm((f) => {
@@ -166,6 +178,29 @@ export default function BloqueoDialog({ edicion, vehiculos, onClose, onGuardado 
                 <p className="text-xs text-red-600">{elegido.placa} no está libre en ese horario o no tiene cupo.</p>
               )}
             </Campo>
+            {!mantenimiento && (
+              <Campo label="Conductor" className="sm:col-span-2">
+                <select aria-label="Conductor" className={SELECT} value={aMano ? 'otro' : escogido?.id ?? ''} onChange={(e) => cambiarConductor(e.target.value)}>
+                  <option value="">{elegido ? `Habitual: ${elegido.conductorHabitual || 'sin definir'}` : 'El habitual del vehículo'}</option>
+                  {conductores.map((c) => <option key={c.id} value={c.id}>{c.nombre} · {c.placa}</option>)}
+                  <option value="otro">Otro (escribir)</option>
+                </select>
+                {escogido && suCarro && elegido && (
+                  <p className="text-xs text-amber-800">
+                    Va a conducir {elegido.placa}. Su carro es {suCarro.placa}.{' '}
+                    <button type="button" className="underline font-medium" onClick={() => setForm((f) => ({ ...f, ...alEscogerConductor(escogido, vehiculos) }))}>
+                      Usar su carro
+                    </button>
+                  </p>
+                )}
+              </Campo>
+            )}
+            {!mantenimiento && aMano && (
+              <>
+                <Campo label="Nombre del conductor"><Input required value={form.conductorReemplazo} onChange={set('conductorReemplazo')} /></Campo>
+                <Campo label="Celular del conductor"><Input inputMode="tel" value={form.celularReemplazo} onChange={set('celularReemplazo')} /></Campo>
+              </>
+            )}
           </div>
 
           {!mantenimiento && (
@@ -176,8 +211,6 @@ export default function BloqueoDialog({ edicion, vehiculos, onClose, onGuardado 
               <Campo label="Destino"><Input value={form.destino} onChange={set('destino')} /></Campo>
               <Campo label="Valor del servicio (COP)"><Input type="number" min={0} value={form.valorServicio} onChange={set('valorServicio')} /></Campo>
               <Campo label="Comisión (COP)"><Input type="number" min={0} value={form.comision} onChange={set('comision')} /></Campo>
-              <Campo label="Conductor de reemplazo"><Input value={form.conductorReemplazo} onChange={set('conductorReemplazo')} placeholder={elegido?.conductorHabitual || 'Solo si no va el habitual'} /></Campo>
-              <Campo label="Celular del reemplazo"><Input inputMode="tel" value={form.celularReemplazo} onChange={set('celularReemplazo')} /></Campo>
             </div>
           )}
           <Campo label="Notas"><Textarea rows={2} value={form.notas} onChange={set('notas')} /></Campo>

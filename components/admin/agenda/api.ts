@@ -1,7 +1,8 @@
-import type { BloqueoAgenda, EstadoBloqueo, EstadoReservaAgenda, ReservaDelDia, VehiculoAgenda } from '@/lib/agenda'
+import type { BloqueoAgenda, ConductorAgenda, EstadoBloqueo, EstadoReservaAgenda, ReservaDelDia, VehiculoAgenda } from '@/lib/agenda'
 
 export interface DatosAgenda {
   vehiculos: VehiculoAgenda[]
+  conductores: ConductorAgenda[]
   bloqueos: BloqueoAgenda[]
   reservas: ReservaDelDia[]
 }
