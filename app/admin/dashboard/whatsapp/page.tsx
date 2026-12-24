@@ -58,12 +58,29 @@ interface Conocimiento {
     id: number
     pregunta: string
     respuesta: string
-    estado: 'propuesto' | 'aprobado' | 'rechazado'
+    estado: 'propuesto' | 'aprobado' | 'rechazado' | 'estilo'
     origen: string
     createdAt: string
 }
 
+interface Periodo { compras: number; ticket: number; varios: number }
+
+interface Informe {
+    fecha: string
+    conversaciones: number
+    ventas: number
+    pendientes: number
+    valorVendido: number
+    minutosRespuestaVenta: number | null
+    minutosRespuestaSinVenta: number | null
+    resumen: string
+    perdidas: { motivo: string; paso?: string; cuantas?: number }[]
+    recuperar: { codigo: string; nombre: string; servicio: string; fecha: string; total: number }[]
+}
+
 interface Kpis {
+    ultimas2Semanas?: Periodo
+    anteriores2Semanas?: Periodo
     conversacionesHoy: number
     atendidasPorBot: number
     traspasosPendientes: number
@@ -87,6 +104,9 @@ const ESTILO_ROL: Record<string, string> = {
     nota: 'bg-amber-50 text-amber-900 border border-dashed border-amber-300',
     assistant: 'bg-emerald-50 text-emerald-900 border border-emerald-100',
 }
+
+/** Ejemplos de tono: los propone el aprendizaje nocturno o los marca el equipo. */
+const esEstilo = (k: Conocimiento) => k.estado === 'estilo' || /^Estilo:/i.test(k.pregunta)
 
 const TIPOS_CONTACTO: Record<string, string> = {
     cliente: 'Cliente',
@@ -210,6 +230,7 @@ export default function WhatsAppPanelPage() {
     const [busqueda, setBusqueda] = useState('')
     const [chat, setChat] = useState<{ conv: Conversacion; mensajes: Mensaje[] | null } | null>(null)
     const [editando, setEditando] = useState<Conocimiento | null>(null)
+    const [informe, setInforme] = useState<Informe | null>(null)
     const [nueva, setNueva] = useState({ pregunta: '', respuesta: '' })
     const [ocupado, setOcupado] = useState<string | null>(null)
     const [nota, setNota] = useState('')
@@ -221,6 +242,7 @@ export default function WhatsAppPanelPage() {
             setConvs(d.conversaciones || [])
             setCots(d.cotizaciones || [])
             setSaber(d.conocimiento || [])
+            setInforme(d.informe || null)
         } catch (e) {
             toast.error((e as Error).message)
         } finally {
@@ -278,6 +300,7 @@ export default function WhatsAppPanelPage() {
 
     const propuestas = saber.filter(k => k.estado === 'propuesto')
     const aprobadas = saber.filter(k => k.estado === 'aprobado')
+    const estilos = saber.filter(k => k.estado === 'estilo')
 
     return (
         <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto">
@@ -307,6 +330,15 @@ export default function WhatsAppPanelPage() {
                     </div>
                 ))}
             </div>
+
+            {kpis?.ultimas2Semanas && (
+                <p className="text-sm text-gray-600">
+                    Últimas dos semanas: <strong>{cop(kpis.ultimas2Semanas.ticket)}</strong> por compra en promedio y <strong>{kpis.ultimas2Semanas.varios} %</strong> con más de un servicio, en {kpis.ultimas2Semanas.compras} compras.
+                    {kpis.anteriores2Semanas?.compras
+                        ? ` Las dos semanas anteriores: ${cop(kpis.anteriores2Semanas.ticket)} y ${kpis.anteriores2Semanas.varios} %, en ${kpis.anteriores2Semanas.compras} compras.`
+                        : ''}
+                </p>
+            )}
 
             <div className="flex gap-1 border-b border-gray-200 overflow-x-auto whitespace-nowrap">
                 {([
@@ -451,9 +483,10 @@ export default function WhatsAppPanelPage() {
                                 <p className="font-medium text-gray-900">{k.pregunta}</p>
                                 <p className="text-sm text-gray-700">{k.respuesta}</p>
                                 <p className="text-xs text-gray-400">{k.origen} · {fechaHora(k.createdAt)}</p>
-                                <div className="flex gap-2">
-                                    <Button size="sm" onClick={() => accion(`k${k.id}`, { accion: 'conocimiento_estado', id: k.id, estado: 'aprobado' }, 'Aprobada: el asistente ya la usa')} disabled={ocupado === `k${k.id}`}><CheckCircle2 className="h-3 w-3 mr-1" />Aprobar</Button>
-                                    <Button size="sm" variant="outline" onClick={() => setEditando(k)}><Pencil className="h-3 w-3 mr-1" />Editar y aprobar</Button>
+                                <div className="flex flex-wrap gap-2">
+                                    {!esEstilo(k) && <Button size="sm" onClick={() => accion(`k${k.id}`, { accion: 'conocimiento_estado', id: k.id, estado: 'aprobado' }, 'Aprobada: el asistente ya la usa')} disabled={ocupado === `k${k.id}`}><CheckCircle2 className="h-3 w-3 mr-1" />Aprobar</Button>}
+                                    <Button size="sm" variant={esEstilo(k) ? 'default' : 'outline'} onClick={() => accion(`k${k.id}`, { accion: 'conocimiento_estado', id: k.id, estado: 'estilo' }, 'El asistente ya imita ese tono')} disabled={ocupado === `k${k.id}`}><MessageCircle className="h-3 w-3 mr-1" />Así queremos sonar</Button>
+                                    <Button size="sm" variant="outline" onClick={() => setEditando(k)}><Pencil className="h-3 w-3 mr-1" />{esEstilo(k) ? 'Editar' : 'Editar y aprobar'}</Button>
                                     <Button size="sm" variant="outline" onClick={() => accion(`k${k.id}`, { accion: 'conocimiento_estado', id: k.id, estado: 'rechazado' }, 'Descartada')} disabled={ocupado === `k${k.id}`}><XCircle className="h-3 w-3 mr-1" />Descartar</Button>
                                 </div>
                             </div>
@@ -469,8 +502,52 @@ export default function WhatsAppPanelPage() {
                                 onClick={async () => { await accion('nueva', { accion: 'conocimiento_agregar', ...nueva }, 'Agregada: el asistente ya la usa'); setNueva({ pregunta: '', respuesta: '' }) }}>
                                 <Plus className="h-3 w-3 mr-1" />Agregar
                             </Button>
+                            <Button size="sm" variant="outline" className="ml-2" disabled={ocupado === 'nueva' || nueva.pregunta.trim().length < 3 || nueva.respuesta.trim().length < 2}
+                                onClick={async () => { await accion('nueva', { accion: 'conocimiento_agregar', estilo: true, ...nueva }, 'Agregada como ejemplo de estilo'); setNueva({ pregunta: '', respuesta: '' }) }}>
+                                Agregar como ejemplo de estilo
+                            </Button>
                         </div>
                     </section>
+
+                    <section className="space-y-2">
+                        <h2 className="font-semibold text-gray-900">Así queremos sonar ({estilos.length})</h2>
+                        <p className="text-sm text-gray-600">Respuestas del equipo de las que el asistente imita el tono, no las palabras. Lo ideal son entre 10 y 15; usa las 15 más recientes. Quite nombres y datos del cliente.</p>
+                        {estilos.map(k => (
+                            <div key={k.id} className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 flex gap-3">
+                                <div className="flex-1">
+                                    <p className="text-xs text-gray-500">{k.pregunta.replace(/^Estilo:\s*/i, '')}</p>
+                                    <p className="text-sm text-gray-900">{k.respuesta}</p>
+                                </div>
+                                <div className="flex gap-1 shrink-0">
+                                    <Button size="icon" variant="ghost" onClick={() => setEditando(k)} aria-label="Editar"><Pencil className="h-4 w-4" /></Button>
+                                    <Button size="icon" variant="ghost" onClick={() => accion(`k${k.id}`, { accion: 'conocimiento_borrar', id: k.id }, 'Eliminado')} aria-label="Eliminar"><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                                </div>
+                            </div>
+                        ))}
+                    </section>
+
+                    {informe && (
+                        <section className="space-y-2">
+                            <h2 className="font-semibold text-gray-900">Revisión de las últimas {informe.conversaciones} conversaciones ({informe.fecha})</h2>
+                            <div className="rounded-xl border border-gray-200 bg-white p-4 space-y-3 text-sm text-gray-700">
+                                <p>{informe.resumen}</p>
+                                <p>{informe.ventas} ventas por {cop(informe.valorVendido)} y {informe.pendientes} cotizaciones pendientes.
+                                    {informe.minutosRespuestaVenta != null && informe.minutosRespuestaSinVenta != null ? ` Respuesta típica: ${informe.minutosRespuestaVenta} min en las que cerraron y ${informe.minutosRespuestaSinVenta} min en las que no.` : ''}</p>
+                                {informe.perdidas.length > 0 && (
+                                    <div>
+                                        <p className="font-medium text-gray-900">Por qué se perdieron ventas</p>
+                                        <ul className="list-disc pl-5">{informe.perdidas.map((x, i) => <li key={i}>{x.motivo}{x.paso ? ` (${x.paso})` : ''}{x.cuantas ? `: ${x.cuantas}` : ''}</li>)}</ul>
+                                    </div>
+                                )}
+                                {informe.recuperar.length > 0 && (
+                                    <div>
+                                        <p className="font-medium text-gray-900">Cotizaciones por recuperar</p>
+                                        <ul className="list-disc pl-5">{informe.recuperar.map(x => <li key={x.codigo}>{x.nombre || 'Sin nombre'}: {x.servicio}, {x.fecha}, {cop(x.total)} ({x.codigo})</li>)}</ul>
+                                    </div>
+                                )}
+                            </div>
+                        </section>
+                    )}
 
                     <section className="space-y-2">
                         <h2 className="font-semibold text-gray-900">Respuestas que usa el asistente ({aprobadas.length})</h2>
@@ -567,9 +644,9 @@ export default function WhatsAppPanelPage() {
                             <Input value={editando.pregunta} onChange={e => setEditando({ ...editando, pregunta: e.target.value })} />
                             <Textarea value={editando.respuesta} onChange={e => setEditando({ ...editando, respuesta: e.target.value })} rows={4} />
                             <Button onClick={async () => {
-                                await accion(`k${editando.id}`, { accion: 'conocimiento_estado', id: editando.id, estado: 'aprobado', pregunta: editando.pregunta, respuesta: editando.respuesta }, 'Guardada y aprobada')
+                                await accion(`k${editando.id}`, { accion: 'conocimiento_estado', id: editando.id, estado: esEstilo(editando) ? 'estilo' : 'aprobado', pregunta: editando.pregunta, respuesta: editando.respuesta }, esEstilo(editando) ? 'Guardado como ejemplo de estilo' : 'Guardada y aprobada')
                                 setEditando(null)
-                            }}>Guardar y aprobar</Button>
+                            }}>{esEstilo(editando) ? 'Guardar ejemplo' : 'Guardar y aprobar'}</Button>
                         </div>
                     )}
                 </DialogContent>

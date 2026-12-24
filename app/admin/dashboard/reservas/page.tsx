@@ -41,7 +41,8 @@ import {
   Pagination,
   type FilterChip,
 } from '@/components/admin/responsive'
-import { getStateLabel, getStateBadge } from '@/lib/state-transitions'
+import { getStateBadge } from '@/lib/state-transitions'
+import { etiquetaReserva } from '@/lib/transferencia'
 import { getLocalizedText } from '@/types/multi-language'
 import ReservaDetailSheet, { CorporativoBadge, type ReservaDetail } from '@/components/admin/ReservaDetailSheet'
 import TourCompartidoView from '@/components/admin/TourCompartidoView'
@@ -624,7 +625,7 @@ export default function ReservasPage() {
                   <span
                     className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium border text-center ${getStateBadge(r.estado)}`}
                   >
-                    {getStateLabel(r.estado as EstadoReserva)}
+                    {etiquetaReserva(r)}
                   </span>
                 }
               />
@@ -827,7 +828,7 @@ export default function ReservasPage() {
                     <span
                       className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium border whitespace-nowrap ${getStateBadge(r.estado)}`}
                     >
-                      {getStateLabel(r.estado as EstadoReserva)}
+                      {etiquetaReserva(r)}
                     </span>
                   </TableCell>
                   <TableCell className="py-3">

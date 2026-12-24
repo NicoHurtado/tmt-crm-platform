@@ -15,6 +15,7 @@ import {
 import { getStateLabel, getStateBadge } from '@/lib/state-transitions'
 import { getLocalizedText } from '@/types/multi-language'
 import { origenDestinoReserva } from '@/types/reserva-datos'
+import { etiquetaReserva } from '@/lib/transferencia'
 import type { EstadoReserva } from '@prisma/client'
 
 
@@ -99,7 +100,7 @@ export default function ReservaDetailSheet({
                 <span
                   className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium border ${getStateBadge(reserva.estado)}`}
                 >
-                  {getStateLabel(reserva.estado as EstadoReserva)}
+                  {etiquetaReserva(reserva)}
                 </span>
                 {reserva.esCotizacion && (
                   <span className="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-md font-medium">

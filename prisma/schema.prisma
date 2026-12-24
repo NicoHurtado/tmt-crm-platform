@@ -198,6 +198,8 @@ model Reserva {
   socioReserva          SocioReserva?
   /// Si existe, esta reserva es la salida de un turno corporativo (un vehículo, N cupos).
   turnoCorporativo      TurnoCorporativo?
+  /// Horarios de la agenda de vehículos creados a partir de esta reserva.
+  bloqueosVehiculo      BloqueoVehiculo[]
   aliado                Aliado?            @relation(fields: [aliadoId], references: [id])
   conductor             Conductor?         @relation(fields: [conductorId], references: [id])
   municipioConfig       MunicipioConfig?   @relation(fields: [municipioConfigId], references: [id])
@@ -492,6 +494,98 @@ model CupoCorporativo {
   /// Un funcionario = un cupo por evento.
   @@unique([eventoId, email])
   @@index([turnoId])
+}
+
+/// Vehículo físico de la agenda, identificado por su placa.
+/// No confundir con `Vehiculo`, que es la categoría/capacidad con la que se cotiza.
+model VehiculoFlota {
+  id                String              @id @default(cuid())
+  placa             String              @unique
+  tipo              String
+  capacidad         Int
+  conductorHabitual String              @default("")
+  celularConductor  String              @default("")
+  vinculacion       VinculacionVehiculo @default(PROPIO)
+  notas             String?
+  activo            Boolean             @default(true)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  bloqueos          BloqueoVehiculo[]
+}
+
+/// Horario ocupado de un vehículo: un servicio o un mantenimiento.
+/// Todo cambio pasa por `lib/agenda-server.ts`, que valida cruces con la fila del vehículo bloqueada.
+model BloqueoVehiculo {
+  id                 String           @id @default(cuid())
+  vehiculoId         String
+  estado             EstadoBloqueo    @default(POR_CONFIRMAR)
+  inicio             DateTime
+  fin                DateTime
+  origen             String           @default("manual")
+  cliente            String           @default("")
+  celular            String           @default("")
+  recogida           String           @default("")
+  destino            String           @default("")
+  pasajeros          Int              @default(0)
+  valorServicio      Decimal?         @db.Decimal(12, 2)
+  comision           Decimal?         @db.Decimal(12, 2)
+  conductorReemplazo String           @default("")
+  celularReemplazo   String           @default("")
+  notas              String?
+  /// Sube cada vez que cambia algo que el conductor debe saber.
+  version            Int              @default(1)
+  reservaId          String?
+  /// Se conserva aunque la reserva se elimine: así se detecta que hay que cancelar.
+  reservaCodigo      String?
+  /// Datos de la reserva la última vez que se sincronizó; solo se copian los que cambien.
+  reservaSnapshot    Json?
+  /// Por qué el sistema liberó el horario (reserva cancelada, eliminada o reprogramada con cruce).
+  motivoLiberacion   String?
+  creadoPor          String           @default("")
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  vehiculo           VehiculoFlota    @relation(fields: [vehiculoId], references: [id])
+  reserva            Reserva?         @relation(fields: [reservaId], references: [id], onDelete: SetNull)
+  envios             EnvioConductor[]
+
+  @@index([vehiculoId, inicio, fin])
+  @@index([inicio])
+  @@index([reservaId])
+}
+
+/// Constancia de que alguien abrió WhatsApp con el mensaje del servicio (no de que se envió o leyó).
+model EnvioConductor {
+  id        String          @id @default(cuid())
+  bloqueoId String
+  usuario   String
+  version   Int
+  medio     String          @default("conductor")
+  createdAt DateTime        @default(now())
+  bloqueo   BloqueoVehiculo @relation(fields: [bloqueoId], references: [id], onDelete: Cascade)
+
+  @@index([bloqueoId])
+}
+
+enum VinculacionVehiculo {
+  PROPIO
+  AFILIADO
+}
+
+enum EstadoBloqueo {
+  POR_CONFIRMAR
+  CONFIRMADO
+  MANTENIMIENTO
+  CANCELADO
+}
+
+/// Comprobantes de transferencia ya usados: un mismo número no puede confirmar dos reservas.
+model ComprobanteTransferencia {
+  id        String   @id @default(cuid())
+  numero    String   @unique
+  codigos   String[]
+  monto     Decimal  @db.Decimal(12, 2)
+  fechaPago String
+  createdAt DateTime @default(now())
 }
 
 model SiteContent {

@@ -29,6 +29,7 @@ import { getStateLabel, getStateBadge, getAvailableTransitions } from '@/lib/sta
 import { getLocalizedText } from '@/types/multi-language';
 import { formatReservationDate } from '@/lib/date-utils';
 import { getDatos } from '@/types/reserva-datos';
+import VerificarTransferencia from '@/components/admin/VerificarTransferencia';
 import { getConfiguracion } from '@/types/servicio-config';
 
 // Read-only field display
@@ -429,6 +430,7 @@ export default function AdminReservaDetails({ params }: { params: { id: string }
             </div>
 
             <div className="px-6 py-6">
+                <VerificarTransferencia reserva={reserva} onListo={fetchData} />
                 {reserva.turnoCorporativo && (
                     <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3">
                         <p className="text-sm text-indigo-800">

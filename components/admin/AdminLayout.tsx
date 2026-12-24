@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { signOut } from 'next-auth/react'
 import {
   Calendar,
+  CalendarClock,
   BookOpen,
   FileText,
   Users,
@@ -33,6 +34,7 @@ const navItems: NavItem[] = [
   { name: 'Reservas',     href: '/admin/dashboard/reservas',    icon: BookOpen },
   { name: 'Cotizaciones', href: '/admin/dashboard/cotizaciones', icon: FileText },
   { name: 'WhatsApp',     href: '/admin/dashboard/whatsapp',     icon: MessageCircle },
+  { name: 'Agenda',       href: '/admin/dashboard/agenda',       icon: CalendarClock },
   { name: 'Calendario',   href: '/admin/dashboard/calendario',   icon: Calendar  },
   { name: 'Estadísticas', href: '/admin/dashboard/estadisticas', icon: BarChart2 },
   { name: 'Servicios',    href: '/admin/dashboard/servicios',    icon: Package   },
